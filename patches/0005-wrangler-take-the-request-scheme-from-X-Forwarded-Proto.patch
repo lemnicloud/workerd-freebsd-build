@@ -1,0 +1,74 @@
+From 2870523700d5041ebc75543d3d8115eaa61ad12b Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 23:17:24 +0700
+Subject: [PATCH] wrangler: take the request scheme from X-Forwarded-Proto
+
+workerd serve on a wrangler config builds an http socket without
+forwardedProtoHeader, so behind a reverse proxy that terminates TLS every
+request.url is http://, unlike on Cloudflare, where it keeps the client's
+https scheme. Redirects, OAuth callbacks and absolute links built from it
+break. Set forwardedProtoHeader to X-Forwarded-Proto on that socket.
+---
+ src/workerd/server/cli/wrangler-test.rs |  7 +++++++
+ src/workerd/server/cli/wrangler.rs      | 13 +++++++++++--
+ 2 files changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/src/workerd/server/cli/wrangler-test.rs b/src/workerd/server/cli/wrangler-test.rs
+index 7b0a4b2..a3213bc 100644
+--- a/src/workerd/server/cli/wrangler-test.rs
++++ b/src/workerd/server/cli/wrangler-test.rs
+@@ -102,6 +102,13 @@ fn hello() {
+     let socket = config.get_sockets().unwrap().get(0);
+     assert_eq!(socket.get_address().unwrap(), "localhost:8787");
+     assert_eq!(socket.get_service().unwrap().get_name().unwrap(), "hello");
++    let workerd_capnp::socket::Which::Http(http) = socket.which().unwrap() else {
++        panic!("expected an http socket")
++    };
++    assert_eq!(
++        http.unwrap().get_forwarded_proto_header().unwrap(),
++        "X-Forwarded-Proto"
++    );
+ }
+ 
+ #[test]
+diff --git a/src/workerd/server/cli/wrangler.rs b/src/workerd/server/cli/wrangler.rs
+index 6eb2bc8..5a0a001 100644
+--- a/src/workerd/server/cli/wrangler.rs
++++ b/src/workerd/server/cli/wrangler.rs
+@@ -56,7 +56,9 @@
+ //! `caches` are served by the cache service `<name>-cache`, its entries in
+ //! `.wrangler/state/workerd/cache/`; without it, `caches` throw "No Cache was configured". The
+ //! server listens on `localhost:8787`, as `wrangler dev` does, to `<name>-assets` if there are
+-//! assets, else to the worker; `--socket-addr http=<addr>` overrides the address.
++//! assets, else to the worker; `--socket-addr http=<addr>` overrides the address. The socket
++//! takes the request's scheme from `X-Forwarded-Proto`, so that behind a reverse proxy that
++//! terminates TLS, `request.url` is `https://` as on Cloudflare.
+ //!
+ //! For `workerd deploy`, [`load_deployment`] translates the same fields into a cluster deployment
+ //! (`cluster::compose`), which holds only services: the worker, named after the deployment, with
+@@ -87,6 +89,9 @@ use crate::process::Process;
+ 
+ const DEFAULT_ADDRESS: &str = "localhost:8787";
+ 
++/// The header a reverse proxy sets to the client's scheme (`http` or `https`).
++const FORWARDED_PROTO_HEADER: &str = "X-Forwarded-Proto";
++
+ /// The disk service that holds Durable Objects in a cluster. A deployment's are stored on the
+ /// node's, since a deployment may define no disk. A node that serves a wrangler config and joins a
+ /// cluster with `--cluster-addr` defines it, so that the node can serve deployments with Durable
+@@ -661,7 +666,11 @@ fn translate(path: &str, process: &Process, target: &Target) -> Result<(String,
+         let mut socket = conf.init_sockets(1).get(0);
+         socket.set_name("http");
+         socket.set_address(DEFAULT_ADDRESS);
+-        socket.reborrow().init_http();
++        // Behind a TLS-terminating reverse proxy, request.url keeps the client's https scheme.
++        socket
++            .reborrow()
++            .init_http()
++            .set_forwarded_proto_header(FORWARDED_PROTO_HEADER);
+         let target = match &wrangler.assets {
+             Some(_) => format!("{name}-assets"),
+             None => name.clone(),
+-- 
+2.54.0 (Apple Git-157)
+

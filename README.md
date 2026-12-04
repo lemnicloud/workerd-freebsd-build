@@ -22,6 +22,7 @@ tools/freebsd/, docs/BUILD-FREEBSD.md   secondary: native build on a FreeBSD hos
 | `0002` | V8 FreeBSD platform patch (incl. the stack-limit function V8 lacks on FreeBSD), zlib aarch64 CPU detection, `rules_python`, `aspect_rules_js`, `rules_rust` patches, Rust FreeBSD triples |
 | `0003` | C++ source fixes: endianness, `process.h`, thread id, jsg stack-walker `mcontext`, sqlite metering |
 | `0004` | `--config=freebsd-cross`: Linux x86_64 to FreeBSD x86_64 toolchain over a sha256-pinned FreeBSD 15.1 `base.txz` sysroot, Rust `x86_64-unknown-freebsd` target and repinned crate lockfile, V8 generator tools built for the exec (Linux) host, no embedded V8 compile caches (`--//build/config:gen_compile_cache=false`) |
+| `0005` | `workerd serve` on a wrangler config: the socket takes the request's scheme from `X-Forwarded-Proto`, so `request.url` is `https://` behind a TLS-terminating proxy, as on Cloudflare |
 | `native/0001` | `.bazelrc`: drop a flag unknown to Bazel 9.2 (the FreeBSD `bazel9` package), `--lockfile_mode=update` for `--config=freebsd`, local Rust tarballs (`/root/rust-dist`) before static.rust-lang.org. Native build only: the cross build uses upstream's Bazel 9.3.3 |
 
 The series is written for workerd **v1.20261202.1**. A different tag will probably need the patches
