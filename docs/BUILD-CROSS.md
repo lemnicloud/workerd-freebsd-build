@@ -11,7 +11,7 @@ tools/cross/build.sh 1.20261202.1
 ## How it works
 
 Patch `0005` adds `--config=freebsd-cross` (`build/freebsd-cross.bazelrc`) on top of the native FreeBSD
-series (`0001`-`0004`):
+series (`0001`-`0003`; the native-only `patches/native/0004` is not applied):
 
 * **Exec platform stays upstream's Linux setup.** The Linux toolchain, hermetic LLVM 22 over a Debian
   sysroot, plus hermetic node, Python, tar and Rust host tools, builds everything that runs during the

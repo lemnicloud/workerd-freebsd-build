@@ -2,7 +2,9 @@
 
 > **Secondary, manual path.** Releases are cross-compiled on Linux, see `docs/BUILD-CROSS.md`.
 > This native build is kept for arm64 trial builds and for checking the port on a real FreeBSD host.
-> It needs patches 0001-0004 (0005, the cross toolchain, is harmless here but unused).
+> It needs patches 0001-0003 plus `patches/native/0004` (FreeBSD's `bazel9` package is 9.2.0, so the patch drops
+> a 9.3-only flag). 0005, the cross toolchain, is harmless here but unused. `tools/cross/build.sh` applies
+> only `patches/*.patch`, so the cross build keeps upstream's `.bazelrc` unchanged.
 
 Target: `bazel build //src/workerd/server:workerd` natively on FreeBSD 15.x. This is the port of
 workerd v1.20261202.1 (branch `freebsd-rebase`). **Status: environment prepared, full build never run.**
