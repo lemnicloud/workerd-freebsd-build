@@ -1,6 +1,6 @@
-From c72a9dab0a7bdfe9e284d6faf06fc7d3b0786c01 Mon Sep 17 00:00:00 2001
-From: Grok Bot <bot@localhost>
-Date: Fri, 4 Dec 2026 11:03:05 +0700
+From c75f4835d40b8f1ccbe7007d53e82d7a5d35a88b Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 20:47:09 +0700
 Subject: [PATCH] FreeBSD: source fixes (endianness, process, thread id, jsg,
  sqlite metering)
 
@@ -36,16 +36,16 @@ index 8bef872..f295873 100644
  #include <sys/endian.h>
  
 diff --git a/src/workerd/api/crypto/endianness.h b/src/workerd/api/crypto/endianness.h
-index 38e1951..8d70656 100644
+index 38e1951..5c7d734 100644
 --- a/src/workerd/api/crypto/endianness.h
 +++ b/src/workerd/api/crypto/endianness.h
 @@ -9,6 +9,11 @@
  // It is intended to hide away the polluting includes of system headers to provide the functions
  // without polluting the global namespace.
  
-+#if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
-+// FreeBSD/DragonFly/OpenBSD: <sys/endian.h> (transitively included via <stdint.h>)
-+// already provides htobe16, be16toh, etc. as macros. No declarations needed.
++#if defined(__FreeBSD__) || defined(__DragonFly__)
++// FreeBSD/DragonFly: <sys/endian.h> provides htobe16, be16toh, etc. as macros, so the
++// declarations below would clash with them.
 +#include <sys/endian.h>
 +#else
  uint16_t htobe16(uint16_t x);
@@ -129,3 +129,6 @@ index 1312df1..650cc16 100644
  #elifdef __APPLE__
  #include <malloc/malloc.h>
  #define SQLITE_METERING_MALLOC_USABLE_SIZE(p) malloc_size(p)
+-- 
+2.54.0 (Apple Git-157)
+

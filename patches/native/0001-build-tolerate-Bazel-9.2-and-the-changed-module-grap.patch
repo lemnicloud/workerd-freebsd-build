@@ -1,21 +1,23 @@
-From 2dde81b40739d3d36f2a2f2393941d2665719bc9 Mon Sep 17 00:00:00 2001
-From: Grok Bot <bot@localhost>
-Date: Fri, 4 Dec 2026 11:26:14 +0700
+From bd5ef7e1b7ef1fa59ad526aea300bf173c09b370 Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 20:47:10 +0700
 Subject: [PATCH] build: tolerate Bazel 9.2 and the changed module graph on
  FreeBSD
 
 * .bazelrc: drop --incompatible_require_repo_extension_metadata (unknown to pkg bazel9 9.2.0)
 * freebsd.bazelrc: --lockfile_mode=update, since the patches change the module graph
+* rust.MODULE.bazel: local Rust tarballs (tools/freebsd/make-rust-dist.sh) before static.rust-lang.org
 ---
- .bazelrc              | 2 +-
- build/freebsd.bazelrc | 4 ++++
- 2 files changed, 5 insertions(+), 1 deletion(-)
+ .bazelrc                     | 2 +-
+ build/deps/rust.MODULE.bazel | 6 ++++++
+ build/freebsd.bazelrc        | 4 ++++
+ 3 files changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/.bazelrc b/.bazelrc
-index f9aaaa9..56d20d8 100644
+index 3cb7080..9f6e955 100644
 --- a/.bazelrc
 +++ b/.bazelrc
-@@ -57,7 +57,7 @@ build --nobuild_runfile_links
+@@ -58,7 +58,7 @@ build --nobuild_runfile_links
  build --incompatible_remote_local_fallback_for_remote_cache
  
  # Require custom module extensions to return metadata
@@ -24,8 +26,25 @@ index f9aaaa9..56d20d8 100644
  
  # Expose mnemonic for header parsing
  common --incompatible_use_cpp_compile_header_mnemonic
+diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
+index 97c0ef1..b477df3 100644
+--- a/build/deps/rust.MODULE.bazel
++++ b/build/deps/rust.MODULE.bazel
+@@ -38,6 +38,12 @@ rust.toolchain(
+     },
+     extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
+     rustfmt_version = RUST_NIGHTLY_VERSION,
++    # Native FreeBSD builds: local tarballs first (aarch64 FreeBSD has no upstream host tools, see
++    # tools/freebsd/make-rust-dist.sh), then upstream.
++    urls = [
++        "file:///root/rust-dist/{}.tar.xz",
++        "https://static.rust-lang.org/dist/{}.tar.xz",
++    ],
+     versions = [
+         RUST_STABLE_VERSION,
+         RUST_NIGHTLY_VERSION,
 diff --git a/build/freebsd.bazelrc b/build/freebsd.bazelrc
-index db7f17d..2878fd9 100644
+index d6eb68e..821ec8c 100644
 --- a/build/freebsd.bazelrc
 +++ b/build/freebsd.bazelrc
 @@ -60,3 +60,7 @@ build:freebsd --extra_toolchains=//build/toolchains/esbuild_freebsd:all
@@ -36,3 +55,6 @@ index db7f17d..2878fd9 100644
 +# The FreeBSD patches change the module graph (extra overrides, rust triples), so MODULE.bazel.lock
 +# cannot match upstream's. Let Bazel update it instead of failing on `--lockfile_mode=error`.
 +common:freebsd --lockfile_mode=update
+-- 
+2.54.0 (Apple Git-157)
+

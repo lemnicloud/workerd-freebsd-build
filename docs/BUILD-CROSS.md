@@ -37,6 +37,9 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
   FreeBSD binary can't run on the Linux host, so `--//build/config:gen_compile_cache=false` (added by
   `0004`) makes the bundles embed empty caches. The runtime treats an empty cache as none and compiles
   the builtins from source, so isolates start somewhat slower than upstream's Linux build.
+* **Listen backlog 128.** kj calls `listen(fd, SOMAXCONN)`, and FreeBSD's `<sys/socket.h>` defines
+  `SOMAXCONN` as 128 (Linux: 4096), so workerd's listen sockets queue at most 128 connections. A
+  `-DSOMAXCONN` on the command line can't change that (the header redefines it), so none is set.
 * V8 is built with `V8_TARGET_OS_LINUX` on FreeBSD (from the native V8 patch), because V8 has no
   FreeBSD target-OS macro. The OS-specific code keys off `V8_OS_FREEBSD` (`__FreeBSD__`), and the
   target build uses `platform-freebsd.cc`.

@@ -1,6 +1,6 @@
-From 406fefdf084ff39037e8a7af87981e9fdb5a589e Mon Sep 17 00:00:00 2001
-From: Grok Bot <bot@localhost>
-Date: Fri, 4 Dec 2026 13:17:46 +0700
+From ebef0ad3273185dbf34ea02617d7a572f5f5bf43 Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 20:47:09 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  (--config=freebsd-cross)
 
@@ -76,7 +76,7 @@ index 44b1559..7a3c384 100644
  # embedded in the builtin bundles (//src/node, //src/per_isolate, ...).
  # Must match the flags used by the consumer when compiling, otherwise flag
 diff --git a/build/deps/freebsd_toolchains.MODULE.bazel b/build/deps/freebsd_toolchains.MODULE.bazel
-index 328bb47..3fe4502 100644
+index 0c914b2..5d87fd4 100644
 --- a/build/deps/freebsd_toolchains.MODULE.bazel
 +++ b/build/deps/freebsd_toolchains.MODULE.bazel
 @@ -22,3 +22,16 @@ single_version_override(
@@ -97,7 +97,7 @@ index 328bb47..3fe4502 100644
 +    ],
 +)
 diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
-index 7963a19..a7ee1c2 100644
+index c54fcdb..97c0ef1 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
 @@ -36,7 +36,7 @@ rust.toolchain(
@@ -107,11 +107,11 @@ index 7963a19..a7ee1c2 100644
 -    extra_target_triples = RUST_TARGET_TRIPLES,
 +    extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
      rustfmt_version = RUST_NIGHTLY_VERSION,
-     # Local tarballs first (aarch64 FreeBSD), then upstream.
-     urls = [
+     versions = [
+         RUST_STABLE_VERSION,
 diff --git a/build/freebsd-cross.bazelrc b/build/freebsd-cross.bazelrc
 new file mode 100644
-index 0000000..0dd865e
+index 0000000..1602065
 --- /dev/null
 +++ b/build/freebsd-cross.bazelrc
 @@ -0,0 +1,22 @@
@@ -124,7 +124,7 @@ index 0000000..0dd865e
 +build:freebsd-cross --config=x64-release
 +# Target-only versions of build/freebsd.bazelrc (no --host_* flags: exec is Linux).
 +build:freebsd-cross --linkopt=-lm --linkopt=-lexecinfo
-+build:freebsd-cross --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
++build:freebsd-cross --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h'
 +build:freebsd-cross --//src/workerd/server:use_tcmalloc=False
 +# gen-compile-cache is a FreeBSD binary here and can't run on the Linux host: embed no compile caches.
 +build:freebsd-cross --//build/config:gen_compile_cache=false

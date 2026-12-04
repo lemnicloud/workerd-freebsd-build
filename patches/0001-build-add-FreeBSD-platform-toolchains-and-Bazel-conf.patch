@@ -1,6 +1,6 @@
-From 94ecc315a399ec2f9a52a380eb8a1583b250aaaa Mon Sep 17 00:00:00 2001
-From: Grok Bot <bot@localhost>
-Date: Fri, 4 Dec 2026 11:03:05 +0700
+From 17638f3a604e5cc10be5157bf22e6c9d9d3df7eb Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 20:47:08 +0700
 Subject: [PATCH] build: add FreeBSD platform, toolchains and Bazel configs
 
 Adds --config=freebsd (+ freebsd-x64 / freebsd-arm64): system clang/lld/libc++,
@@ -14,16 +14,16 @@ place of the Linux-only hermetic ones.
  build/BUILD.zlib                              |  20 +++
  build/deps/freebsd_toolchains.MODULE.bazel    |  24 +++
  build/freebsd.bazelrc                         |  62 +++++++
- build/toolchains/bsd_tar_freebsd/BUILD.bazel  |  33 ++++
+ build/toolchains/bsd_tar_freebsd/BUILD.bazel  |  25 +++
  build/toolchains/bsd_tar_freebsd/tar.sh       |   2 +
  .../toolchains/coreutils_freebsd/BUILD.bazel  |  17 ++
- .../toolchains/coreutils_freebsd/coreutils.sh |   7 +
+ .../toolchains/coreutils_freebsd/coreutils.sh |  11 ++
  build/toolchains/esbuild_freebsd/BUILD.bazel  |  25 +++
  build/toolchains/esbuild_freebsd/launcher.js  | 154 ++++++++++++++++++
  .../esbuild_freebsd/plugins/bazel-sandbox.js  | 101 ++++++++++++
  build/toolchains/nodejs_freebsd/BUILD.bazel   |  27 +++
  build/toolchains/python_freebsd/BUILD.bazel   |  24 +++
- 15 files changed, 508 insertions(+)
+ 15 files changed, 504 insertions(+)
  create mode 100644 build/deps/freebsd_toolchains.MODULE.bazel
  create mode 100644 build/freebsd.bazelrc
  create mode 100644 build/toolchains/bsd_tar_freebsd/BUILD.bazel
@@ -156,12 +156,12 @@ index d4f7aaa..e09d2d8 100644
          "//conditions:default": [],
 diff --git a/build/deps/freebsd_toolchains.MODULE.bazel b/build/deps/freebsd_toolchains.MODULE.bazel
 new file mode 100644
-index 0000000..328bb47
+index 0000000..0c914b2
 --- /dev/null
 +++ b/build/deps/freebsd_toolchains.MODULE.bazel
 @@ -0,0 +1,24 @@
 +# tar.bzl is a transitive dep from aspect_rules_js, add as direct for toolchain access.
-+bazel_dep(name = "tar.bzl", version = "0.7.0")
++bazel_dep(name = "tar.bzl", version = "0.10.4")
 +
 +# FreeBSD toolchain overrides.
 +# aspect_rules_js ships pre-built binaries of yq and coreutils for Linux/macOS/Windows
@@ -186,7 +186,7 @@ index 0000000..328bb47
 +
 diff --git a/build/freebsd.bazelrc b/build/freebsd.bazelrc
 new file mode 100644
-index 0000000..db7f17d
+index 0000000..d6eb68e
 --- /dev/null
 +++ b/build/freebsd.bazelrc
 @@ -0,0 +1,62 @@
@@ -227,8 +227,8 @@ index 0000000..db7f17d
 +# FreeBSD: _LIBCPP_REMOVE_TRANSITIVE_INCLUDES (from unix config) breaks POSIX
 +# function visibility (fdopen, S_IFMT) for external deps on FreeBSD.
 +# Force-include <stdio.h> and <sys/stat.h> for capnp to ensure visibility.
-+build:freebsd --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
-+build:freebsd --host_per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
++build:freebsd --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h'
++build:freebsd --host_per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h'
 +
 +# FreeBSD uses jemalloc as the default system allocator.
 +# Disable tcmalloc (Linux-only) explicitly.
@@ -254,24 +254,16 @@ index 0000000..db7f17d
 +build:freebsd-arm64 --config=freebsd --config=arm64-release
 diff --git a/build/toolchains/bsd_tar_freebsd/BUILD.bazel b/build/toolchains/bsd_tar_freebsd/BUILD.bazel
 new file mode 100644
-index 0000000..7710acf
+index 0000000..9daad40
 --- /dev/null
 +++ b/build/toolchains/bsd_tar_freebsd/BUILD.bazel
-@@ -0,0 +1,33 @@
-+load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+@@ -0,0 +1,25 @@
 +load("@tar.bzl//tar/toolchain:toolchain.bzl", "tar_toolchain")
 +
-+# FreeBSD ships bsdtar as the default /usr/bin/tar.
-+genrule(
-+    name = "tar_wrapper",
-+    outs = ["tar_bin"],
-+    cmd = "echo '#!/bin/sh\nexec /usr/bin/tar \"$$@\"' > $@ && chmod +x $@",
-+    executable = True,
-+)
-+
++# FreeBSD ships bsdtar as the default /usr/bin/tar; tar.sh execs it.
 +tar_toolchain(
 +    name = "bsdtar_toolchain",
-+    binary = ":tar_wrapper",
++    binary = ":tar.sh",
 +)
 +
 +toolchain(
@@ -324,17 +316,21 @@ index 0000000..daafea7
 +)
 diff --git a/build/toolchains/coreutils_freebsd/coreutils.sh b/build/toolchains/coreutils_freebsd/coreutils.sh
 new file mode 100755
-index 0000000..ee21f77
+index 0000000..9129e02
 --- /dev/null
 +++ b/build/toolchains/coreutils_freebsd/coreutils.sh
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,11 @@
 +#!/bin/sh
 +# Multi-call wrapper for FreeBSD coreutils.
 +# Bazel's aspect_bazel_lib expects a single multi-call binary that takes
 +# the command name as the first argument (e.g., coreutils cp src dst).
++# Prefer uutils (pkg install rust-coreutils, /usr/local/bin/uu-*), else the base system tool.
 +cmd="$1"
 +shift
-+exec "/usr/local/bin/uu-${cmd}" "$@" 2>/dev/null || exec "${cmd}" "$@"
++if [ -x "/usr/local/bin/uu-${cmd}" ]; then
++  exec "/usr/local/bin/uu-${cmd}" "$@"
++fi
++exec "${cmd}" "$@"
 diff --git a/build/toolchains/esbuild_freebsd/BUILD.bazel b/build/toolchains/esbuild_freebsd/BUILD.bazel
 new file mode 100644
 index 0000000..56a991c
@@ -696,3 +692,6 @@ index 0000000..52850fd
 +    toolchain = ":python_runtimes",
 +    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
 +)
+-- 
+2.54.0 (Apple Git-157)
+

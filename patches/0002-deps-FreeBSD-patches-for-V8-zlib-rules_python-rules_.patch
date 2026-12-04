@@ -1,28 +1,28 @@
-From 363300b115bd7db08ff15bcd234e89a97739307a Mon Sep 17 00:00:00 2001
-From: Grok Bot <bot@localhost>
-Date: Fri, 4 Dec 2026 11:03:05 +0700
+From fed8a9470b694100bb4e41546f52ad14e8ffe4ce Mon Sep 17 00:00:00 2001
+From: Syahrial Agni <syahrial@lemniskett.moe>
+Date: Fri, 4 Dec 2026 20:47:09 +0700
 Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
  rules_rust
 
 * v8: FreeBSD platform support (zzzz- prefix so it sorts after upstream's V8 patches)
 * zlib: aarch64 FreeBSD CPU feature detection (elf_aux_info)
-* rules_python 2.5.1: fall back to system python on unsupported platforms
+* rules_python 2.5.1: fall back to the system python on FreeBSD hosts
 * aspect_rules_js 3.6.1: system yq/coreutils/tar fallbacks
 * rules_rust 0.75.0: FreeBSD host triple detection, aarch64-unknown-freebsd support
-* rust.MODULE.bazel: FreeBSD target triples, local rust dist URLs (needs lockfile repin)
+* rust.MODULE.bazel: FreeBSD target triples (needs lockfile repin)
 ---
  build/deps/build_deps.jsonc                   |   3 +-
  build/deps/deps.jsonc                         |   3 +-
  build/deps/gen/build_deps.MODULE.bazel        |   1 +
  build/deps/gen/deps.MODULE.bazel              |   1 +
- build/deps/rust.MODULE.bazel                  |  18 ++-
+ build/deps/rust.MODULE.bazel                  |  13 +-
  ...01-Add-FreeBSD-system-tool-fallbacks.patch | 120 ++++++++++++++++++
- ...stem-Python-on-unsupported-platforms.patch |  60 +++++++++
+ ...stem-Python-on-unsupported-platforms.patch |  67 ++++++++++
  ...05-Add-FreeBSD-host-triple-detection.patch |  34 +++++
  ...eBSD-platform-support-in-Bazel-build.patch |  66 ++++++++++
  ...tThreadStackReservedLimit-on-FreeBSD.patch |  28 ++++
  ...reeBSD-aarch64-CPU-feature-detection.patch |  44 +++++++
- 11 files changed, 375 insertions(+), 3 deletions(-)
+ 11 files changed, 377 insertions(+), 3 deletions(-)
  create mode 100644 patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
  create mode 100644 patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
  create mode 100644 patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
@@ -83,7 +83,7 @@ index 9b28b55..f56f32f 100644
      remote = "https://chromium.googlesource.com/chromium/src/third_party/zlib.git",
  )
 diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
-index a780ac8..7963a19 100644
+index a780ac8..c54fcdb 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
 @@ -10,6 +10,15 @@ RUST_TARGET_TRIPLES = [
@@ -102,7 +102,7 @@ index a780ac8..7963a19 100644
  rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
  rust.toolchain(
      allocator_library = "@rules_rust//ffi/rs:empty",
-@@ -23,10 +32,17 @@ rust.toolchain(
+@@ -23,6 +32,8 @@ rust.toolchain(
          "x86_64-apple-darwin": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
          "x86_64-pc-windows-msvc": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
          "aarch64-unknown-linux-gnu": ["-Ctarget-feature=+crc"],
@@ -111,16 +111,7 @@ index a780ac8..7963a19 100644
          # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
      },
      extra_target_triples = RUST_TARGET_TRIPLES,
-     rustfmt_version = RUST_NIGHTLY_VERSION,
-+    # Local tarballs first (aarch64 FreeBSD), then upstream.
-+    urls = [
-+        "file:///root/rust-dist/{}.tar.xz",
-+        "https://static.rust-lang.org/dist/{}.tar.xz",
-+    ],
-     versions = [
-         RUST_STABLE_VERSION,
-         RUST_NIGHTLY_VERSION,
-@@ -140,7 +156,7 @@ crate.from_cargo(
+@@ -140,7 +151,7 @@ crate.from_cargo(
      # `bazel fetch --repo_env=CARGO_BAZEL_REPIN=1 --repo=@crates_vendor`.
      lockfile = "//deps/rust:cargo-bazel-lock.json",
      manifests = ["//deps/rust:Cargo.toml"],
@@ -257,13 +248,13 @@ index 0000000..ccd061c
 +         msg = """
 diff --git a/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch b/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
 new file mode 100644
-index 0000000..0efacdb
+index 0000000..dc30fa2
 --- /dev/null
 +++ b/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,67 @@
 +diff -ru a/python/private/pypi/extension.bzl b/python/private/pypi/extension.bzl
-+--- a/python/private/pypi/extension.bzl	2026-12-04 10:32:20.251821004 +0700
-++++ b/python/private/pypi/extension.bzl	2026-12-04 10:32:20.419905004 +0700
++--- a/python/private/pypi/extension.bzl	2026-12-04 20:46:07
+++++ b/python/private/pypi/extension.bzl	2026-12-04 20:46:07
 +@@ -262,6 +262,20 @@
 +                 # overrides, etc. Index overrides per platform could be also used here.
 +             )
@@ -295,32 +286,39 @@ index 0000000..0efacdb
 +         enable_pipstar_extract = enable_pipstar_extract,
 +         toml_decode = toml.decode,
 +diff -ru a/python/private/pypi/hub_builder.bzl b/python/private/pypi/hub_builder.bzl
-+--- a/python/private/pypi/hub_builder.bzl	2026-12-04 10:32:20.251821004 +0700
-++++ b/python/private/pypi/hub_builder.bzl	2026-12-04 10:32:20.399895005 +0700
-+@@ -463,17 +463,12 @@
++--- a/python/private/pypi/hub_builder.bzl	2026-12-04 20:46:07
+++++ b/python/private/pypi/hub_builder.bzl	2026-12-04 20:46:07
++@@ -454,7 +454,7 @@
++             return name
++     return None
++ 
++-def _detect_interpreter(self, pip_attr, python_version, full_python_version):
+++def _detect_interpreter(self, module_ctx, pip_attr, python_version, full_python_version):
++     python_interpreter_target = pip_attr.python_interpreter_target
++     if python_interpreter_target == None and not pip_attr.python_interpreter:
++         python_name = _find_host_interpreter_name(
++@@ -463,6 +463,13 @@
 +             available_interpreters = self._available_interpreters,
 +         )
 +         if not python_name:
-+-            fail((
-+-                "Unable to find interpreter for pip hub '{hub_name}' for " +
-+-                "python_version={version}: Make sure a corresponding " +
-+-                '`python.toolchain(python_version="{version}")` call exists.' +
-+-                "Expected to find {python_name} among registered versions:\n  {labels}"
-+-            ).format(
-+-                hub_name = self.name,
-+-                version = python_version,
-+-                python_name = _host_interpreter_name(python_version),
-+-                labels = "  \n".join(self._available_interpreters),
-+-            ))
-++            # Fallback for platforms without a pre-built Python (e.g. FreeBSD): use the
-++            # system Python from PATH instead of failing.
-++            return struct(
-++                target = None,
-++                path = "python{}".format(python_version),
-++            )
-+         python_interpreter_target = self._available_interpreters[python_name]
+++            # FreeBSD has no pre-built Python: use the system Python from PATH there. Any other
+++            # host keeps upstream's error.
+++            if "freebsd" in module_ctx.os.name.lower():
+++                return struct(
+++                    target = None,
+++                    path = "python{}".format(python_version),
+++                )
++             fail((
++                 "Unable to find interpreter for pip hub '{hub_name}' for " +
++                 "python_version={version}: Make sure a corresponding " +
++@@ -595,6 +602,7 @@
 + 
-+     return struct(
++     interpreter = _detect_interpreter(
++         self,
+++        module_ctx,
++         pip_attr,
++         python_version,
++         full_python_version,
 diff --git a/patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch b/patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
 new file mode 100644
 index 0000000..47613b8
