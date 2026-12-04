@@ -32,6 +32,11 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
   `patches/v8/zzzz-0039-...` builds them in the exec configuration, and `freebsd-cross.bazelrc` mirrors
   upstream's target-only V8 and ICU per-file options for exec. The cost is that V8 compiles twice, once
   for Linux (tools) and once for FreeBSD (the binary).
+* **No embedded compile caches.** Upstream builds `gen-compile-cache` for the *target* and runs it during
+  the build to embed V8 code caches for the builtin JS bundles (only the target's V8 accepts them). A
+  FreeBSD binary can't run on the Linux host, so `--//build/config:gen_compile_cache=false` (added by
+  `0004`) makes the bundles embed empty caches. The runtime treats an empty cache as none and compiles
+  the builtins from source, so isolates start somewhat slower than upstream's Linux build.
 * V8 is built with `V8_TARGET_OS_LINUX` on FreeBSD (from the native V8 patch), because V8 has no
   FreeBSD target-OS macro. The OS-specific code keys off `V8_OS_FREEBSD` (`__FreeBSD__`), and the
   target build uses `platform-freebsd.cc`.

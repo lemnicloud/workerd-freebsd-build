@@ -1,4 +1,4 @@
-From d586fa19b70e12d5173814104453501c6a49023e Mon Sep 17 00:00:00 2001
+From 742dda969fd11662e775267d74c9c8af04e426d2 Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 13:17:46 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
@@ -15,9 +15,10 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
 * build/freebsd-cross.bazelrc: --config=freebsd-cross
 ---
  .bazelrc                                      |   1 +
+ build/config/BUILD.bazel                      |  10 +
  build/deps/freebsd_toolchains.MODULE.bazel    |  13 +
  build/deps/rust.MODULE.bazel                  |   2 +-
- build/freebsd-cross.bazelrc                   |  20 +
+ build/freebsd-cross.bazelrc                   |  22 +
  build/toolchains/freebsd_cross/BUILD.bazel    | 131 ++++++
  build/toolchains/freebsd_cross/ar.sh          |   2 +
  build/toolchains/freebsd_cross/clang.sh       |   9 +
@@ -26,9 +27,10 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  build/toolchains/freebsd_cross/objdump.sh     |   2 +
  build/toolchains/freebsd_cross/strip.sh       |   2 +
  build/toolchains/freebsd_cross/sysroot.bzl    |  47 ++
+ build/wd_js_bundle.bzl                        |   7 +
  deps/rust/cargo-bazel-lock.json               | 435 +++++++++++++++---
  ...ator-tools-in-the-exec-configuration.patch |  11 +
- 14 files changed, 603 insertions(+), 76 deletions(-)
+ 16 files changed, 622 insertions(+), 76 deletions(-)
  create mode 100644 build/freebsd-cross.bazelrc
  create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
  create mode 100755 build/toolchains/freebsd_cross/ar.sh
@@ -52,6 +54,27 @@ index f9aaaa9..3cb7080 100644
  import %workspace%/build/rust_lint.bazelrc
  import %workspace%/build/tools/clang_tidy/clang_tidy.bazelrc
  
+diff --git a/build/config/BUILD.bazel b/build/config/BUILD.bazel
+index 44b1559..7a3c384 100644
+--- a/build/config/BUILD.bazel
++++ b/build/config/BUILD.bazel
+@@ -59,6 +59,16 @@ constraint_value(
+     visibility = ["//visibility:public"],
+ )
+ 
++# Whether the builtin bundles embed V8 compile caches made by gen-compile-cache. The tool is built for
++# the target platform and runs during the build, so a cross build whose host can't run target
++# binaries (--config=freebsd-cross) turns this off: the bundles then embed empty caches, which the
++# runtime treats as no cache and compiles the builtins from source.
++bool_flag(
++    name = "gen_compile_cache",
++    build_setting_default = True,
++    visibility = ["//visibility:public"],
++)
++
+ # V8 flags to pass to gen-compile-cache when producing the compile caches
+ # embedded in the builtin bundles (//src/node, //src/per_isolate, ...).
+ # Must match the flags used by the consumer when compiling, otherwise flag
 diff --git a/build/deps/freebsd_toolchains.MODULE.bazel b/build/deps/freebsd_toolchains.MODULE.bazel
 index 328bb47..3fe4502 100644
 --- a/build/deps/freebsd_toolchains.MODULE.bazel
@@ -88,10 +111,10 @@ index 7963a19..a7ee1c2 100644
      urls = [
 diff --git a/build/freebsd-cross.bazelrc b/build/freebsd-cross.bazelrc
 new file mode 100644
-index 0000000..37a1791
+index 0000000..0dd865e
 --- /dev/null
 +++ b/build/freebsd-cross.bazelrc
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,22 @@
 +# Linux x86_64 -> FreeBSD x86_64 cross build (spike). Host/exec stays upstream's hermetic Linux setup
 +# (LLVM 22 + Debian sysroot, hermetic node/python/tar), only the target side is FreeBSD.
 +common:freebsd-cross --lockfile_mode=update
@@ -103,6 +126,8 @@ index 0000000..37a1791
 +build:freebsd-cross --linkopt=-lm --linkopt=-lexecinfo
 +build:freebsd-cross --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
 +build:freebsd-cross --//src/workerd/server:use_tcmalloc=False
++# gen-compile-cache is a FreeBSD binary here and can't run on the Linux host: embed no compile caches.
++build:freebsd-cross --//build/config:gen_compile_cache=false
 +build:freebsd-cross --strip=always
 +# The V8 generator tools now build in the exec configuration (patches/v8/zzzz-0039), and upstream only
 +# sets these per-file options for the target configuration. Mirror them for exec.
@@ -357,6 +382,31 @@ index 0000000..8496141
 +        "urls": attr.string_list(mandatory = True),
 +    },
 +)
+diff --git a/build/wd_js_bundle.bzl b/build/wd_js_bundle.bzl
+index 0c37a91..1476b37 100644
+--- a/build/wd_js_bundle.bzl
++++ b/build/wd_js_bundle.bzl
+@@ -32,6 +32,12 @@ def _gen_compile_cache_impl(ctx):
+ 
+     outs = [ctx.actions.declare_file(src.basename + "_cache") for src in srcs]
+ 
++    if not ctx.attr._enabled[BuildSettingInfo].value:
++        # --//build/config:gen_compile_cache=false: empty caches, which the runtime ignores.
++        for out in outs:
++            ctx.actions.write(output = out, content = "")
++        return [DefaultInfo(files = depset(direct = outs))]
++
+     content = []
+     for i in range(0, len(srcs)):
+         content.append("{} {}".format(srcs[i].path, outs[i].path))
+@@ -78,6 +84,7 @@ _gen_compile_cache = rule(
+             default = "//src/rust/gen-compile-cache",
+         ),
+         "_v8_flags": attr.label(default = "//build/config:compile_cache_v8_flags"),
++        "_enabled": attr.label(default = "//build/config:gen_compile_cache"),
+     },
+     toolchains = [
+         config_common.toolchain_type(
 diff --git a/deps/rust/cargo-bazel-lock.json b/deps/rust/cargo-bazel-lock.json
 index 097a0cc..0841541 100644
 --- a/deps/rust/cargo-bazel-lock.json

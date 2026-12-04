@@ -1,4 +1,4 @@
-From 54cf1f3d28c5750ca718a027419b57626d117c52 Mon Sep 17 00:00:00 2001
+From 256bb5a167909fdcb9be6db5c1f822315b8ab229 Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 11:03:05 +0700
 Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
@@ -19,9 +19,9 @@ Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
  ...01-Add-FreeBSD-system-tool-fallbacks.patch | 120 ++++++++++++++++++
  ...stem-Python-on-unsupported-platforms.patch |  60 +++++++++
  ...05-Add-FreeBSD-host-triple-detection.patch |  34 +++++
- ...eBSD-platform-support-in-Bazel-build.patch |  66 ++++++++++
+ ...eBSD-platform-support-in-Bazel-build.patch |  93 ++++++++++++++
  ...reeBSD-aarch64-CPU-feature-detection.patch |  44 +++++++
- 10 files changed, 347 insertions(+), 3 deletions(-)
+ 10 files changed, 374 insertions(+), 3 deletions(-)
  create mode 100644 patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
  create mode 100644 patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
  create mode 100644 patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
@@ -361,10 +361,10 @@ index 0000000..47613b8
 +     "powerpc64le-unknown-linux-gnu": "rust_linux_powerpc64le",
 diff --git a/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
 new file mode 100644
-index 0000000..22f108a
+index 0000000..010f855
 --- /dev/null
 +++ b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,93 @@
 +--- a/bazel/config/BUILD.bazel
 ++++ b/bazel/config/BUILD.bazel
 +@@ -163,6 +163,11 @@
@@ -431,6 +431,33 @@ index 0000000..22f108a
 +         ],
 +     }) + select({
 +         "@v8//bazel/config:v8_target_x64": [
++--- a/src/base/platform/platform-freebsd.cc
+++++ b/src/base/platform/platform-freebsd.cc
++@@ -121,5 +121,24 @@
++   return nullptr;
++ }
++ 
+++// static
+++Stack::StackSlot Stack::ObtainCurrentThreadStackReservedLimit() {
+++  // The lowest address of the thread's stack (the main thread's too, sized by RLIMIT_STACK).
+++  // platform-posix.cc leaves this out for FreeBSD, like ObtainCurrentThreadStackStart above.
+++  pthread_attr_t attr;
+++  pthread_attr_init(&attr);
+++  int error = pthread_attr_get_np(pthread_self(), &attr);
+++  if (!error) {
+++    void* base;
+++    size_t size;
+++    error = pthread_attr_getstack(&attr, &base, &size);
+++    CHECK(!error);
+++    pthread_attr_destroy(&attr);
+++    return base;
+++  }
+++  pthread_attr_destroy(&attr);
+++  return nullptr;
+++}
+++
++ }  // namespace base
++ }  // namespace v8
 diff --git a/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch b/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
 new file mode 100644
 index 0000000..49a0682
@@ -481,3 +508,6 @@ index 0000000..49a0682
 + #elif defined(ARMV8_OS_FUCHSIA)
 +     uint32_t features;
 +     zx_status_t rc = zx_system_get_features(ZX_FEATURE_KIND_CPU, &features);
+-- 
+2.54.0 (Apple Git-157)
+
