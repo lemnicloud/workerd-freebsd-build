@@ -56,7 +56,7 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 
 ## Release workflow
 
-`.github/workflows/release.yml` runs on `ubuntu-latest`:
+`.github/workflows/release.yml` runs on `ubuntu-24.04` (upstream's LLVM linker needs `libxml2.so.2`, which Ubuntu 26.04 lacks):
 
 1. frees disk space with `mathio/gha-cleanup` v1.1.2 (pinned by commit, `remove-browsers: true`) and puts Bazel on `/mnt`,
 2. restores the Bazel disk cache,

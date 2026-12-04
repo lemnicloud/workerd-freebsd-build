@@ -3,7 +3,7 @@
 FreeBSD amd64 build of Cloudflare's [workerd](https://github.com/cloudflare/workerd) for the Angelbase
 `workerd` runtime. workerd has no FreeBSD support upstream, so this repo carries the port as a patch
 series for the upstream release tag, and **cross-compiles it on Linux**: the release workflow runs on a
-plain `ubuntu-latest` runner, with no FreeBSD VM or container.
+plain `ubuntu-24.04` runner, with no FreeBSD VM or container.
 
 ```
 patches/000N-*.patch          FreeBSD patch series for the upstream tag (git format-patch)
@@ -41,7 +41,7 @@ unless the binary is a FreeBSD x86-64 ELF. Details in `docs/BUILD-CROSS.md`.
 ## Release
 
 Create a GitHub release whose tag is `v<VERSION>` (e.g. `v1.20261202.1`) and publish it. The workflow
-cross-compiles on `ubuntu-latest` and uploads
+cross-compiles on `ubuntu-24.04` and uploads
 
 ```
 workerd-v<VERSION>-freebsd-amd64.tar.zst

@@ -24,7 +24,9 @@ concurrency:
 
 jobs:
   freebsd-amd64:
-    runs-on: ubuntu-latest
+    # Ubuntu 24.04 like upstream's CI: upstream's hermetic LLVM (ld.lld) needs libxml2.so.2, which
+    # Ubuntu 26.04 (ubuntu-latest) no longer ships.
+    runs-on: ubuntu-24.04
     # The GitHub-hosted maximum. The build step stops earlier so the Bazel cache is still saved and
     # a re-run continues where this one stopped.
     timeout-minutes: 360
@@ -36,7 +38,7 @@ jobs:
 
       # mathio/gha-cleanup (Runner Cleanup Action) v1.1.2, pinned by commit: removes the JVM, .NET,
       # Swift, Haskell, Julia, Android SDK, Azure CLI, PowerShell and the hosted tool cache, the
-      # browsers (remove-browsers), and prunes Docker, about 30 GB on ubuntu-latest. None of it is used:
+      # browsers (remove-browsers), and prunes Docker, about 30 GB on ubuntu-24.04. None of it is used:
       # the build is hermetic and Bazel bundles its own JDK.
       - name: Free disk space
         uses: mathio/gha-cleanup@aca3d43a05bf564f5fc69acb929a65b01797f22b # v1.1.2
