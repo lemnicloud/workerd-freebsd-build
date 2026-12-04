@@ -64,6 +64,14 @@ for patch in "${ROOT}"/patches/*.patch; do
   git -C "${SRC}" apply --whitespace=nowarn "${patch}"
 done
 
+# workerd needs neither Android nor a system JDK. rules_android (a transitive dependency) sets up the
+# SDK named by ANDROID_HOME, and fails when the directory is there but empty, as on hosted runners after
+# the SDK is deleted to free disk. Bazel uses its embedded JDK.
+unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME JAVA_HOME
+# Stop a server started with the old environment (repository rules see the server's environment).
+# shellcheck disable=SC2086
+(cd "${SRC}" && "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} shutdown) || true
+
 log "building (this takes hours on a small machine)"
 cd "${SRC}"
 # shellcheck disable=SC2086
