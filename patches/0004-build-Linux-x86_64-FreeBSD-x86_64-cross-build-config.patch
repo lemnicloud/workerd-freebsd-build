@@ -1,4 +1,4 @@
-From a59bdd73ac078c24c5a52dcff12de68987e6ef7d Mon Sep 17 00:00:00 2001
+From 406fefdf084ff39037e8a7af87981e9fdb5a589e Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 13:17:46 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
@@ -27,10 +27,10 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  build/toolchains/freebsd_cross/objdump.sh     |   2 +
  build/toolchains/freebsd_cross/strip.sh       |   2 +
  build/toolchains/freebsd_cross/sysroot.bzl    |  47 ++
- build/wd_js_bundle.bzl                        |   7 +
+ build/wd_js_bundle.bzl                        |  11 +-
  deps/rust/cargo-bazel-lock.json               | 435 +++++++++++++++---
  ...ator-tools-in-the-exec-configuration.patch |  11 +
- 16 files changed, 622 insertions(+), 76 deletions(-)
+ 16 files changed, 624 insertions(+), 78 deletions(-)
  create mode 100644 build/freebsd-cross.bazelrc
  create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
  create mode 100755 build/toolchains/freebsd_cross/ar.sh
@@ -383,10 +383,16 @@ index 0000000..8496141
 +    },
 +)
 diff --git a/build/wd_js_bundle.bzl b/build/wd_js_bundle.bzl
-index 0c37a91..1476b37 100644
+index 0c37a91..62012bb 100644
 --- a/build/wd_js_bundle.bzl
 +++ b/build/wd_js_bundle.bzl
-@@ -32,6 +32,12 @@ def _gen_compile_cache_impl(ctx):
+@@ -26,12 +26,18 @@ def _relative_path(file_path, dir_path):
+     return file_path.removeprefix(dir_path)
+ 
+ def _gen_compile_cache_impl(ctx):
+-    file_list = ctx.actions.declare_file("in")
+-
+     srcs = ctx.files.srcs
  
      outs = [ctx.actions.declare_file(src.basename + "_cache") for src in srcs]
  
@@ -395,6 +401,8 @@ index 0c37a91..1476b37 100644
 +        for out in outs:
 +            ctx.actions.write(output = out, content = "")
 +        return [DefaultInfo(files = depset(direct = outs))]
++
++    file_list = ctx.actions.declare_file("in")
 +
      content = []
      for i in range(0, len(srcs)):
