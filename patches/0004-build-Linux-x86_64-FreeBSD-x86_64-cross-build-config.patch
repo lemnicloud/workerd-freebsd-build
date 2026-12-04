@@ -1,4 +1,4 @@
-From 3d3c061215efad595ee884958af6dd189b274568 Mon Sep 17 00:00:00 2001
+From d586fa19b70e12d5173814104453501c6a49023e Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 13:17:46 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
@@ -25,10 +25,10 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  build/toolchains/freebsd_cross/objcopy.sh     |   2 +
  build/toolchains/freebsd_cross/objdump.sh     |   2 +
  build/toolchains/freebsd_cross/strip.sh       |   2 +
- build/toolchains/freebsd_cross/sysroot.bzl    |  41 ++
+ build/toolchains/freebsd_cross/sysroot.bzl    |  47 ++
  deps/rust/cargo-bazel-lock.json               | 435 +++++++++++++++---
  ...ator-tools-in-the-exec-configuration.patch |  11 +
- 14 files changed, 597 insertions(+), 76 deletions(-)
+ 14 files changed, 603 insertions(+), 76 deletions(-)
  create mode 100644 build/freebsd-cross.bazelrc
  create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
  create mode 100755 build/toolchains/freebsd_cross/ar.sh
@@ -41,7 +41,7 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  create mode 100644 patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
 
 diff --git a/.bazelrc b/.bazelrc
-index 56d20d8..9f6e955 100644
+index f9aaaa9..3cb7080 100644
 --- a/.bazelrc
 +++ b/.bazelrc
 @@ -43,6 +43,7 @@ common --@bazel_tools//tools/test:incompatible_use_default_test_toolchain=False
@@ -306,10 +306,10 @@ index 0000000..b5a96a2
 +exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-strip" "$@"
 diff --git a/build/toolchains/freebsd_cross/sysroot.bzl b/build/toolchains/freebsd_cross/sysroot.bzl
 new file mode 100644
-index 0000000..e74fd8b
+index 0000000..8496141
 --- /dev/null
 +++ b/build/toolchains/freebsd_cross/sysroot.bzl
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,47 @@
 +"""A FreeBSD sysroot for cross-compiling: the C library, libc++, libcxxrt and headers of a release's base.txz.
 +
 +base.txz is the whole base system; only ./lib, ./usr/lib and ./usr/include are kept (about 470 MB),
@@ -343,6 +343,12 @@ index 0000000..e74fd8b
 +    visibility = ["//visibility:public"],
 +)
 +""")
++
++    # Like upstream's build/sysroot.bzl: not reproducible, so the remote repo contents cache, which
++    # keeps a repository's files remote until an action names them, leaves it out. Actions take the
++    # sysroot as one source directory, which a local action finds only when the whole repository is on
++    # disk. Returning metadata at all is required by --incompatible_require_repo_extension_metadata.
++    return rctx.repo_metadata(reproducible = False)
 +
 +freebsd_sysroot = repository_rule(
 +    implementation = _freebsd_sysroot_impl,
@@ -1028,3 +1034,6 @@ index 0000000..3371fa1
 + 
 + def _mksnapshot_transition_impl(settings, attr):
 +     if settings["@v8//bazel/config:v8_target_cpu"] != "none":
+-- 
+2.54.0 (Apple Git-157)
+
