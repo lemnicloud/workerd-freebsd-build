@@ -35,6 +35,11 @@ series (`0001`-`0004`):
 * V8 is built with `V8_TARGET_OS_LINUX` on FreeBSD (from the native V8 patch), because V8 has no
   FreeBSD target-OS macro. The OS-specific code keys off `V8_OS_FREEBSD` (`__FreeBSD__`), and the
   target build uses `platform-freebsd.cc`.
+* The toolchain and its clang wrapper refer to the sysroot and LLVM repos by their execroot paths,
+  `external/+freebsd_sysroot+freebsd_sysroot_x86_64` and `external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm`.
+  These are Bazel's canonical repo names for the pinned Bazel 9.3.3. If a new upstream tag changes
+  `.bazelversion` and the naming scheme changes, compiles fail with missing headers or a missing clang,
+  and the paths in patch `0005` need updating.
 
 ## Resources
 

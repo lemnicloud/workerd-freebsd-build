@@ -57,7 +57,7 @@ jobs:
           path: |
             /mnt/bazel/disk
             /mnt/bazel/repo
-          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}
+          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-
             bazel-freebsd-cross-${{ env.VERSION }}-
@@ -88,7 +88,7 @@ jobs:
           path: |
             /mnt/bazel/disk
             /mnt/bazel/repo
-          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}
+          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload to release
         if: github.event_name == 'release'
