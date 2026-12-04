@@ -1,0 +1,131 @@
+From c72a9dab0a7bdfe9e284d6faf06fc7d3b0786c01 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@localhost>
+Date: Fri, 4 Dec 2026 11:03:05 +0700
+Subject: [PATCH] FreeBSD: source fixes (endianness, process, thread id, jsg,
+ sqlite metering)
+
+* crypto/endianness: <sys/endian.h>
+* node/process.h, util/sqlite-metering.c++: FreeBSD headers (malloc_np.h)
+* io/worker.c++: pthread_getthreadid_np
+* jsg/setup.c++: FreeBSD x86_64/aarch64 mcontext for the stack walker
+---
+ src/workerd/api/crypto/endianness.c++ | 7 ++++++-
+ src/workerd/api/crypto/endianness.h   | 6 ++++++
+ src/workerd/api/node/process.h        | 2 ++
+ src/workerd/io/worker.c++             | 7 ++++++-
+ src/workerd/jsg/setup.c++             | 9 +++++++++
+ src/workerd/util/sqlite-metering.c++  | 3 +++
+ 6 files changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/src/workerd/api/crypto/endianness.c++ b/src/workerd/api/crypto/endianness.c++
+index 8bef872..f295873 100644
+--- a/src/workerd/api/crypto/endianness.c++
++++ b/src/workerd/api/crypto/endianness.c++
+@@ -61,7 +61,12 @@ uint64_t le64toh(uint64_t x) {
+ 
+ #include <sys/endian.h>
+ 
+-#elif defined(__NetBSD__) || defined(__FreeBSD__) || defined(__DragonFly__)
++#elif defined(__FreeBSD__) || defined(__DragonFly__)
++
++// FreeBSD/DragonFly provide be16toh, le16toh, etc. directly in <sys/endian.h>
++#include <sys/endian.h>
++
++#elif defined(__NetBSD__)
+ 
+ #include <sys/endian.h>
+ 
+diff --git a/src/workerd/api/crypto/endianness.h b/src/workerd/api/crypto/endianness.h
+index 38e1951..8d70656 100644
+--- a/src/workerd/api/crypto/endianness.h
++++ b/src/workerd/api/crypto/endianness.h
+@@ -9,6 +9,11 @@
+ // It is intended to hide away the polluting includes of system headers to provide the functions
+ // without polluting the global namespace.
+ 
++#if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
++// FreeBSD/DragonFly/OpenBSD: <sys/endian.h> (transitively included via <stdint.h>)
++// already provides htobe16, be16toh, etc. as macros. No declarations needed.
++#include <sys/endian.h>
++#else
+ uint16_t htobe16(uint16_t x);
+ uint16_t htole16(uint16_t x);
+ uint16_t be16toh(uint16_t x);
+@@ -23,3 +28,4 @@ uint64_t htobe64(uint64_t x);
+ uint64_t htole64(uint64_t x);
+ uint64_t be64toh(uint64_t x);
+ uint64_t le64toh(uint64_t x);
++#endif
+diff --git a/src/workerd/api/node/process.h b/src/workerd/api/node/process.h
+index 9fcbf8f..cdc339f 100644
+--- a/src/workerd/api/node/process.h
++++ b/src/workerd/api/node/process.h
+@@ -27,6 +27,8 @@ class ProcessModule final: public jsg::Object {
+ // which is ONLY used in testing environments, and requires 'experimental'.
+ #ifdef _WIN32
+   static constexpr kj::StringPtr platform = "win32"_kj;
++#elifdef __FreeBSD__
++  static constexpr kj::StringPtr platform = "freebsd"_kj;
+ #elifdef __linux__
+   static constexpr kj::StringPtr platform = "linux"_kj;
+ #elifdef __APPLE__
+diff --git a/src/workerd/io/worker.c++ b/src/workerd/io/worker.c++
+index 61bfc5c..0d0d733 100644
+--- a/src/workerd/io/worker.c++
++++ b/src/workerd/io/worker.c++
+@@ -75,6 +75,9 @@
+ #else
+ #include <sys/syscall.h>
+ #include <unistd.h>
++#if __FreeBSD__
++#include <pthread_np.h>
++#endif
+ #endif
+ 
+ namespace workerd {
+@@ -401,8 +404,10 @@ uint64_t getCurrentThreadId() {
+   return syscall(SYS_gettid);
+ #elif _WIN32
+   return GetCurrentThreadId();
++#elif __FreeBSD__
++  return pthread_getthreadid_np();
+ #else
+-  // Assume MacOS or BSD
++  // Assume MacOS
+   uint64_t tid;
+   pthread_threadid_np(nullptr, &tid);
+   return tid;
+diff --git a/src/workerd/jsg/setup.c++ b/src/workerd/jsg/setup.c++
+index 31af215..d2f69ad 100644
+--- a/src/workerd/jsg/setup.c++
++++ b/src/workerd/jsg/setup.c++
+@@ -1571,6 +1571,15 @@ kj::Maybe<kj::StringPtr> getJsStackTrace(void* ucontext, kj::ArrayPtr<char> scra
+   state.sp = reinterpret_cast<void*>(mcontext.sp);
+   state.fp = reinterpret_cast<void*>(mcontext.regs[29]);
+   state.lr = reinterpret_cast<void*>(mcontext.regs[30]);
++#elif defined(__FreeBSD__) && defined(__x86_64__)
++  state.pc = reinterpret_cast<void*>(mcontext.mc_rip);
++  state.sp = reinterpret_cast<void*>(mcontext.mc_rsp);
++  state.fp = reinterpret_cast<void*>(mcontext.mc_rbp);
++#elif defined(__FreeBSD__) && defined(__aarch64__)
++  state.pc = reinterpret_cast<void*>(mcontext.mc_gpregs.gp_elr);
++  state.sp = reinterpret_cast<void*>(mcontext.mc_gpregs.gp_sp);
++  state.fp = reinterpret_cast<void*>(mcontext.mc_gpregs.gp_x[29]);
++  state.lr = reinterpret_cast<void*>(mcontext.mc_gpregs.gp_lr);
+ #else
+ #error "Please add architecture support. See FillRegisterState() in v8/src/libsampler/sampler.cc"
+ #endif
+diff --git a/src/workerd/util/sqlite-metering.c++ b/src/workerd/util/sqlite-metering.c++
+index 1312df1..650cc16 100644
+--- a/src/workerd/util/sqlite-metering.c++
++++ b/src/workerd/util/sqlite-metering.c++
+@@ -12,6 +12,9 @@
+ #if defined(__linux__) || defined(__GLIBC__)
+ #include <malloc.h>
+ #define SQLITE_METERING_MALLOC_USABLE_SIZE(p) malloc_usable_size(p)
++#elifdef __FreeBSD__
++#include <malloc_np.h>
++#define SQLITE_METERING_MALLOC_USABLE_SIZE(p) malloc_usable_size(p)
+ #elifdef __APPLE__
+ #include <malloc/malloc.h>
+ #define SQLITE_METERING_MALLOC_USABLE_SIZE(p) malloc_size(p)

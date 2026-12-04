@@ -1,0 +1,38 @@
+From 2dde81b40739d3d36f2a2f2393941d2665719bc9 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@localhost>
+Date: Fri, 4 Dec 2026 11:26:14 +0700
+Subject: [PATCH] build: tolerate Bazel 9.2 and the changed module graph on
+ FreeBSD
+
+* .bazelrc: drop --incompatible_require_repo_extension_metadata (unknown to pkg bazel9 9.2.0)
+* freebsd.bazelrc: --lockfile_mode=update, since the patches change the module graph
+---
+ .bazelrc              | 2 +-
+ build/freebsd.bazelrc | 4 ++++
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/.bazelrc b/.bazelrc
+index f9aaaa9..56d20d8 100644
+--- a/.bazelrc
++++ b/.bazelrc
+@@ -57,7 +57,7 @@ build --nobuild_runfile_links
+ build --incompatible_remote_local_fallback_for_remote_cache
+ 
+ # Require custom module extensions to return metadata
+-common --incompatible_require_repo_extension_metadata=root
++# FreeBSD: dropped, Bazel 9.2.0 (the pkg `bazel9`) does not know this flag (9.3+ only).
+ 
+ # Expose mnemonic for header parsing
+ common --incompatible_use_cpp_compile_header_mnemonic
+diff --git a/build/freebsd.bazelrc b/build/freebsd.bazelrc
+index db7f17d..2878fd9 100644
+--- a/build/freebsd.bazelrc
++++ b/build/freebsd.bazelrc
+@@ -60,3 +60,7 @@ build:freebsd --extra_toolchains=//build/toolchains/esbuild_freebsd:all
+ #   amd64: --config=freebsd-x64     arm64: --config=freebsd-arm64
+ build:freebsd-x64 --config=freebsd --config=x64-release
+ build:freebsd-arm64 --config=freebsd --config=arm64-release
++
++# The FreeBSD patches change the module graph (extra overrides, rust triples), so MODULE.bazel.lock
++# cannot match upstream's. Let Bazel update it instead of failing on `--lockfile_mode=error`.
++common:freebsd --lockfile_mode=update

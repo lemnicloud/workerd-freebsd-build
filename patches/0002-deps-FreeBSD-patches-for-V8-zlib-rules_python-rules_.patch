@@ -1,0 +1,483 @@
+From 54cf1f3d28c5750ca718a027419b57626d117c52 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@localhost>
+Date: Fri, 4 Dec 2026 11:03:05 +0700
+Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
+ rules_rust
+
+* v8: FreeBSD platform support (zzzz- prefix so it sorts after upstream's V8 patches)
+* zlib: aarch64 FreeBSD CPU feature detection (elf_aux_info)
+* rules_python 2.5.1: fall back to system python on unsupported platforms
+* aspect_rules_js 3.6.1: system yq/coreutils/tar fallbacks
+* rules_rust 0.75.0: FreeBSD host triple detection, aarch64-unknown-freebsd support
+* rust.MODULE.bazel: FreeBSD target triples, local rust dist URLs (needs lockfile repin)
+---
+ build/deps/build_deps.jsonc                   |   3 +-
+ build/deps/deps.jsonc                         |   3 +-
+ build/deps/gen/build_deps.MODULE.bazel        |   1 +
+ build/deps/gen/deps.MODULE.bazel              |   1 +
+ build/deps/rust.MODULE.bazel                  |  18 ++-
+ ...01-Add-FreeBSD-system-tool-fallbacks.patch | 120 ++++++++++++++++++
+ ...stem-Python-on-unsupported-platforms.patch |  60 +++++++++
+ ...05-Add-FreeBSD-host-triple-detection.patch |  34 +++++
+ ...eBSD-platform-support-in-Bazel-build.patch |  66 ++++++++++
+ ...reeBSD-aarch64-CPU-feature-detection.patch |  44 +++++++
+ 10 files changed, 347 insertions(+), 3 deletions(-)
+ create mode 100644 patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
+ create mode 100644 patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
+ create mode 100644 patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
+ create mode 100644 patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
+ create mode 100644 patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
+
+diff --git a/build/deps/build_deps.jsonc b/build/deps/build_deps.jsonc
+index b95a013..95c83db 100644
+--- a/build/deps/build_deps.jsonc
++++ b/build/deps/build_deps.jsonc
+@@ -84,7 +84,8 @@
+         "//:patches/rules_rust/0001-Propagate-coverage-info-through-link_deps.patch",
+         "//:patches/rules_rust/0002-Keep-tools-that-Rustc-doesnt-run-out-of-its-inputs.patch",
+         "//:patches/rules_rust/0003-Place-sysroot-symlinks-by-each-files-repository.patch",
+-        "//:patches/rules_rust/0004-Add-a-flag-that-adds-inputs-to-every-Rustc-action.patch"
++        "//:patches/rules_rust/0004-Add-a-flag-that-adds-inputs-to-every-Rustc-action.patch",
++        "//:patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch"
+       ]
+     },
+     {
+diff --git a/build/deps/deps.jsonc b/build/deps/deps.jsonc
+index 48d904c..f70d004 100644
+--- a/build/deps/deps.jsonc
++++ b/build/deps/deps.jsonc
+@@ -139,7 +139,8 @@
+       "branch": "main",
+       "build_file": "//:build/BUILD.zlib",
+       "patches": [
+-        "//:patches/zlib/0001-Add-dummy-MODULE.bazel.patch"
++        "//:patches/zlib/0001-Add-dummy-MODULE.bazel.patch",
++        "//:patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch"
+       ]
+     }
+   ]
+diff --git a/build/deps/gen/build_deps.MODULE.bazel b/build/deps/gen/build_deps.MODULE.bazel
+index 10baa52..dbe5e76 100644
+--- a/build/deps/gen/build_deps.MODULE.bazel
++++ b/build/deps/gen/build_deps.MODULE.bazel
+@@ -120,6 +120,7 @@ single_version_override(
+         "//:patches/rules_rust/0002-Keep-tools-that-Rustc-doesnt-run-out-of-its-inputs.patch",
+         "//:patches/rules_rust/0003-Place-sysroot-symlinks-by-each-files-repository.patch",
+         "//:patches/rules_rust/0004-Add-a-flag-that-adds-inputs-to-every-Rustc-action.patch",
++        "//:patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch",
+     ],
+ )
+ 
+diff --git a/build/deps/gen/deps.MODULE.bazel b/build/deps/gen/deps.MODULE.bazel
+index 9b28b55..f56f32f 100644
+--- a/build/deps/gen/deps.MODULE.bazel
++++ b/build/deps/gen/deps.MODULE.bazel
+@@ -153,6 +153,7 @@ git_override(
+     patch_strip = 1,
+     patches = [
+         "//:patches/zlib/0001-Add-dummy-MODULE.bazel.patch",
++        "//:patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch",
+     ],
+     remote = "https://chromium.googlesource.com/chromium/src/third_party/zlib.git",
+ )
+diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
+index a780ac8..7963a19 100644
+--- a/build/deps/rust.MODULE.bazel
++++ b/build/deps/rust.MODULE.bazel
+@@ -10,6 +10,15 @@ RUST_TARGET_TRIPLES = [
+     "x86_64-pc-windows-msvc",
+ ]
+ 
++# FreeBSD: x86_64 has official Rust host tools. aarch64-unknown-freebsd has none on static.rust-lang.org,
++# so its toolchain comes from tarballs repackaged from the system `rust` package, see
++# tools/freebsd/make-rust-dist.sh. Both are needed for crate_universe's supported_platform_triples;
++# changing that list invalidates deps/rust/cargo-bazel-lock.json (repin, see BUILD-FREEBSD.md).
++FREEBSD_TARGET_TRIPLES = [
++    "x86_64-unknown-freebsd",
++    "aarch64-unknown-freebsd",
++]
++
+ rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+ rust.toolchain(
+     allocator_library = "@rules_rust//ffi/rs:empty",
+@@ -23,10 +32,17 @@ rust.toolchain(
+         "x86_64-apple-darwin": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
+         "x86_64-pc-windows-msvc": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
+         "aarch64-unknown-linux-gnu": ["-Ctarget-feature=+crc"],
++        "x86_64-unknown-freebsd": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
++        "aarch64-unknown-freebsd": ["-Ctarget-feature=+crc"],
+         # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
+     },
+     extra_target_triples = RUST_TARGET_TRIPLES,
+     rustfmt_version = RUST_NIGHTLY_VERSION,
++    # Local tarballs first (aarch64 FreeBSD), then upstream.
++    urls = [
++        "file:///root/rust-dist/{}.tar.xz",
++        "https://static.rust-lang.org/dist/{}.tar.xz",
++    ],
+     versions = [
+         RUST_STABLE_VERSION,
+         RUST_NIGHTLY_VERSION,
+@@ -140,7 +156,7 @@ crate.from_cargo(
+     # `bazel fetch --repo_env=CARGO_BAZEL_REPIN=1 --repo=@crates_vendor`.
+     lockfile = "//deps/rust:cargo-bazel-lock.json",
+     manifests = ["//deps/rust:Cargo.toml"],
+-    supported_platform_triples = RUST_TARGET_TRIPLES,
++    supported_platform_triples = RUST_TARGET_TRIPLES + FREEBSD_TARGET_TRIPLES,
+ )
+ 
+ # Skip the root alias package (@crates_vendor//:<crate>); depending on it forces analysis of every
+diff --git a/patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch b/patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
+new file mode 100644
+index 0000000..ccd061c
+--- /dev/null
++++ b/patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
+@@ -0,0 +1,120 @@
++diff -ru a/npm/private/npm_import.bzl b/npm/private/npm_import.bzl
++--- a/npm/private/npm_import.bzl	2026-12-04 10:32:41.214297005 +0700
+++++ b/npm/private/npm_import.bzl	2026-12-04 10:32:41.290335005 +0700
++@@ -535,7 +535,11 @@
++ 
++     is_windows = repo_utils.is_windows(rctx)
++ 
++-    coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(repo_utils.platform(rctx), ".exe" if is_windows else "")))
+++    _platform = repo_utils.platform(rctx)
+++    if _platform.startswith("freebsd"):
+++        coreutils = None
+++    else:
+++        coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(_platform, ".exe" if is_windows else "")))
++ 
++     # Create the extract directory using rctx.file() which creates parent dirs automatically
++     _mkdir_marker = _EXTRACT_TO_DIRNAME + "/.aspect_rules_js_mkdir_marker"
++@@ -554,7 +558,12 @@
++         exclude_pattern_args.append("--exclude")
++         exclude_pattern_args.append(pattern)
++ 
++-    tar = Label("@bsd_tar_toolchains_{}//:tar{}".format(repo_utils.platform(rctx), ".exe" if is_windows else ""))
+++    if _platform.startswith("freebsd"):
+++        tar = rctx.which("tar")
+++        if tar == None:
+++            fail("tar not found on PATH for FreeBSD")
+++    else:
+++        tar = Label("@bsd_tar_toolchains_{}//:tar{}".format(_platform, ".exe" if is_windows else ""))
++ 
++     # npm packages are always published with one top-level directory inside the tarball, tho the name is not predictable
++     # so we use tar here which takes a --strip-components N argument instead of rctx.download_and_extract
++@@ -580,7 +589,7 @@
++         # Some packages have directory permissions missing executable which
++         # make the directories not listable. Fix these cases in order to be able
++         # to execute the copy action. https://stackoverflow.com/a/14634721
++-        chmod_args = [coreutils, "chmod", "-R", "a+X", _EXTRACT_TO_DIRNAME]
+++        chmod_args = [coreutils, "chmod", "-R", "a+X", _EXTRACT_TO_DIRNAME] if coreutils else ["chmod", "-R", "a+X", _EXTRACT_TO_DIRNAME]
++         result = rctx.execute(chmod_args)
++         if result.return_code:
++             msg = "Failed to set directory listing permissions. '{}' exited with {}: \nSTDOUT:\n{}\nSTDERR:\n{}".format(" ".join([str(a) for a in chmod_args]), result.return_code, result.stdout, result.stderr)
++diff -ru a/npm/private/npm_translate_lock_state.bzl b/npm/private/npm_translate_lock_state.bzl
++--- a/npm/private/npm_translate_lock_state.bzl	2026-12-04 10:32:41.214297005 +0700
+++++ b/npm/private/npm_translate_lock_state.bzl	2026-12-04 10:32:41.302341005 +0700
++@@ -348,13 +348,17 @@
++     # `file:` url trick since that messes with the experimental_remote_downloader option.
++     # rctx.read followed by rctx.file also does not work since it can't handle binary files.
++     is_windows = repo_utils.is_windows(rctx)
++-    coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(repo_utils.platform(rctx), ".exe" if is_windows else "")))
+++    _platform = repo_utils.platform(rctx)
+++    if _platform.startswith("freebsd"):
+++        coreutils = None
+++    else:
+++        coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(_platform, ".exe" if is_windows else "")))
++ 
++     # ensure the destination directory exists
++     dst_segments = repository_path.split("/")
++     if len(dst_segments) > 1:
++         dirname = "/".join(dst_segments[:-1])
++-        mkdir_args = [coreutils, "mkdir", "-p", dirname]
+++        mkdir_args = [coreutils, "mkdir", "-p", dirname] if coreutils else ["mkdir", "-p", dirname]
++         result = rctx.execute(
++             mkdir_args,
++             quiet = attr.quiet,
++@@ -363,7 +367,7 @@
++             msg = "Failed to create directory for copy. '{}' exited with {}: \nSTDOUT:\n{}\nSTDERR:\n{}".format(" ".join([str(a) for a in mkdir_args]), result.return_code, result.stdout, result.stderr)
++             fail(msg)
++ 
++-    cp_args = [coreutils, "cp", path, repository_path]
+++    cp_args = [coreutils, "cp", path, repository_path] if coreutils else ["cp", path, repository_path]
++     result = rctx.execute(
++         cp_args,
++         quiet = attr.quiet,
++@@ -412,9 +416,15 @@
++ 
++ ################################################################################
++ def _yaml_to_json(rctx, yaml_path, is_windows):
++-    host_yq = Label("@yq_{}//:yq{}".format(repo_utils.platform(rctx), ".exe" if is_windows else ""))
+++    _platform = repo_utils.platform(rctx)
+++    if _platform.startswith("freebsd"):
+++        yq_path = rctx.which("yq")
+++        if yq_path == None:
+++            fail("yq not found on PATH for FreeBSD. Install: pkg install go-yq")
+++    else:
+++        yq_path = rctx.path(Label("@yq_{}//:yq{}".format(_platform, ".exe" if is_windows else "")))
++     yq_args = [
++-        rctx.path(host_yq),
+++        yq_path,
++         "eval-all",
++         # Do a cross-document reduce that simply returns the last document.
++         # pnpm 11 and newer will produce a two-document YAML file in some
++diff -ru a/npm/private/utils.bzl b/npm/private/utils.bzl
++--- a/npm/private/utils.bzl	2026-12-04 10:32:41.218299005 +0700
+++++ b/npm/private/utils.bzl	2026-12-04 10:32:41.290335005 +0700
++@@ -235,12 +235,16 @@
++     dst = dst if dst else str(rctx.path(label))
++     src = str(rctx.path(paths.join(label.package, label.name)))
++     is_windows = repo_utils.is_windows(rctx)
++-    coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(repo_utils.platform(rctx), ".exe" if is_windows else "")))
+++    _platform = repo_utils.platform(rctx)
+++    if _platform.startswith("freebsd"):
+++        coreutils = None
+++    else:
+++        coreutils = rctx.path(Label("@coreutils_{}//:coreutils{}".format(_platform, ".exe" if is_windows else "")))
++ 
++     # ensure the destination directory exists
++     dst_dirname = paths.dirname(dst)
++     if dst_dirname:
++-        mkdir_args = [coreutils, "mkdir", "-p", dst_dirname]
+++        mkdir_args = [coreutils, "mkdir", "-p", dst_dirname] if coreutils else ["mkdir", "-p", dst_dirname]
++         result = rctx.execute(mkdir_args)
++         if result.return_code != 0:
++             msg = """
++@@ -257,7 +261,7 @@
++             )
++             fail(msg)
++ 
++-    cp_args = [coreutils, "cp", src, dst]
+++    cp_args = [coreutils, "cp", src, dst] if coreutils else ["cp", src, dst]
++     result = rctx.execute(cp_args)
++     if result.return_code != 0:
++         msg = """
+diff --git a/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch b/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
+new file mode 100644
+index 0000000..0efacdb
+--- /dev/null
++++ b/patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
+@@ -0,0 +1,60 @@
++diff -ru a/python/private/pypi/extension.bzl b/python/private/pypi/extension.bzl
++--- a/python/private/pypi/extension.bzl	2026-12-04 10:32:20.251821004 +0700
+++++ b/python/private/pypi/extension.bzl	2026-12-04 10:32:20.419905004 +0700
++@@ -262,6 +262,20 @@
++                 # overrides, etc. Index overrides per platform could be also used here.
++             )
++ 
+++    # FreeBSD: add platform entries mirroring Linux (pure Python packages are compatible)
+++    _freebsd_platforms = {}
+++    for name, values in defaults["platforms"].items():
+++        _freebsd_platforms[name] = values
+++        if name.startswith("linux_"):
+++            fbsd_name = name.replace("linux_", "freebsd_", 1)
+++            fbsd_values = dict(values)
+++            fbsd_values["os_name"] = "freebsd"
+++            fbsd_values["config_settings"] = [
+++                str(cs).replace("@@platforms//os:linux", "@@platforms//os:freebsd")
+++                for cs in values.get("config_settings", [])
+++            ]
+++            _freebsd_platforms[fbsd_name] = fbsd_values
+++
++     return struct(
++         auth_patterns = defaults.get("auth_patterns", {}),
++         default_hub = default_hub,
++@@ -271,7 +285,7 @@
++         python_version = defaults.get("python_version", None),
++         platforms = {
++             name: _plat(**values)
++-            for name, values in defaults["platforms"].items()
+++            for name, values in _freebsd_platforms.items()
++         },
++         enable_pipstar_extract = enable_pipstar_extract,
++         toml_decode = toml.decode,
++diff -ru a/python/private/pypi/hub_builder.bzl b/python/private/pypi/hub_builder.bzl
++--- a/python/private/pypi/hub_builder.bzl	2026-12-04 10:32:20.251821004 +0700
+++++ b/python/private/pypi/hub_builder.bzl	2026-12-04 10:32:20.399895005 +0700
++@@ -463,17 +463,12 @@
++             available_interpreters = self._available_interpreters,
++         )
++         if not python_name:
++-            fail((
++-                "Unable to find interpreter for pip hub '{hub_name}' for " +
++-                "python_version={version}: Make sure a corresponding " +
++-                '`python.toolchain(python_version="{version}")` call exists.' +
++-                "Expected to find {python_name} among registered versions:\n  {labels}"
++-            ).format(
++-                hub_name = self.name,
++-                version = python_version,
++-                python_name = _host_interpreter_name(python_version),
++-                labels = "  \n".join(self._available_interpreters),
++-            ))
+++            # Fallback for platforms without a pre-built Python (e.g. FreeBSD): use the
+++            # system Python from PATH instead of failing.
+++            return struct(
+++                target = None,
+++                path = "python{}".format(python_version),
+++            )
++         python_interpreter_target = self._available_interpreters[python_name]
++ 
++     return struct(
+diff --git a/patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch b/patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
+new file mode 100644
+index 0000000..47613b8
+--- /dev/null
++++ b/patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
+@@ -0,0 +1,34 @@
++diff -ru a/rust/platform/triple.bzl b/rust/platform/triple.bzl
++--- a/rust/platform/triple.bzl	2026-12-04 10:34:20.780055004 +0700
+++++ b/rust/platform/triple.bzl	2026-12-04 10:34:20.828079005 +0700
++@@ -172,4 +172,8 @@
++             abi.get(prefix, "msvc"),
++         ))
++ 
+++    if "freebsd" in repository_ctx.os.name:
+++        _validate_cpu_architecture(arch, supported_architectures.get("freebsd", ["x86_64", "aarch64"]))
+++        return triple("{}-unknown-freebsd".format(arch))
+++
++     fail("Unhandled host os: {}", repository_ctx.os.name)
++diff -ru a/rust/platform/triple_mappings.bzl b/rust/platform/triple_mappings.bzl
++--- a/rust/platform/triple_mappings.bzl	2026-12-04 10:34:20.780055004 +0700
+++++ b/rust/platform/triple_mappings.bzl	2026-12-04 10:34:20.840085005 +0700
++@@ -47,6 +47,7 @@
++     "aarch64-apple-ios-sim": _support(std = True, host_tools = False),
++     "aarch64-linux-android": _support(std = True, host_tools = False),
++     "aarch64-pc-windows-msvc": _support(std = True, host_tools = True),
+++    "aarch64-unknown-freebsd": _support(std = True, host_tools = True),
++     "aarch64-unknown-fuchsia": _support(std = True, host_tools = False),
++     "aarch64-unknown-none": _support(std = True, host_tools = False),
++     "aarch64-unknown-uefi": _support(std = True, host_tools = False),
++diff -ru a/rust/private/repositories.bzl b/rust/private/repositories.bzl
++--- a/rust/private/repositories.bzl	2026-12-04 10:34:20.788059005 +0700
+++++ b/rust/private/repositories.bzl	2026-12-04 10:34:20.840085005 +0700
++@@ -37,6 +37,7 @@
++ DEFAULT_TOOLCHAIN_TRIPLES = {
++     "aarch64-apple-darwin": "rust_macos_aarch64",
++     "aarch64-pc-windows-msvc": "rust_windows_aarch64",
+++    "aarch64-unknown-freebsd": "rust_freebsd_aarch64",
++     "aarch64-unknown-linux-gnu": "rust_linux_aarch64",
++     "loongarch64-unknown-linux-gnu": "rust_linux_loongarch64",
++     "powerpc64le-unknown-linux-gnu": "rust_linux_powerpc64le",
+diff --git a/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
+new file mode 100644
+index 0000000..22f108a
+--- /dev/null
++++ b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
+@@ -0,0 +1,66 @@
++--- a/bazel/config/BUILD.bazel
+++++ b/bazel/config/BUILD.bazel
++@@ -163,6 +163,11 @@
++     constraint_values = ["@platforms//os:windows"],
++ )
++ 
+++config_setting(
+++    name = "is_freebsd",
+++    constraint_values = ["@platforms//os:freebsd"],
+++)
+++
++ selects.config_setting_group(
++     name = "is_64bit",
++     match_any = [
++@@ -189,6 +194,7 @@
++         ":is_linux",
++         ":is_android",
++         ":is_macos",
+++        ":is_freebsd",
++     ],
++ )
++ 
++@@ -198,6 +204,7 @@
++         ":is_windows",
++         ":is_linux",
++         ":is_macos",
+++        ":is_freebsd",
++     ]
++ )
++ 
++
++--- a/bazel/defs.bzl
+++++ b/bazel/defs.bzl
++@@ -211,6 +211,7 @@
++                 "Shell32.lib",
++             ],
++             "@v8//bazel/config:is_macos": ["-pthread"],
+++            "@v8//bazel/config:is_freebsd": ["-pthread"],
++             "//conditions:default": ["-Wl,--no-as-needed -ldl -pthread"],
++         }) + select({
++             ":should_add_rdynamic": ["-rdynamic"],
++
++--- a/BUILD.bazel
+++++ b/BUILD.bazel
++@@ -611,6 +611,10 @@
++             "_UNICODE",
++             "_CRT_RAND_S",
++             "_WIN32_WINNT=0x0A00",
+++        ],
+++        "@v8//bazel/config:is_freebsd": [
+++            "V8_HAVE_TARGET_OS",
+++            "V8_TARGET_OS_LINUX",
++         ],
++     }) + select({
++         ":is_v8_enable_pointer_compression": [
++@@ -1010,6 +1014,10 @@
++             "src/base/platform/platform-win32.cc",
++             "src/base/platform/platform-win32.h",
++             "src/base/win32-headers.h",
+++        ],
+++        "@v8//bazel/config:is_freebsd": [
+++            "src/base/debug/stack_trace_posix.cc",
+++            "src/base/platform/platform-freebsd.cc",
++         ],
++     }) + select({
++         "@v8//bazel/config:v8_target_x64": [
+diff --git a/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch b/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
+new file mode 100644
+index 0000000..49a0682
+--- /dev/null
++++ b/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
+@@ -0,0 +1,44 @@
++--- a/cpu_features.c
+++++ b/cpu_features.c
++@@ -39,7 +39,8 @@
++ #ifndef CPU_NO_SIMD
++ 
++ #if defined(ARMV8_OS_ANDROID) || defined(ARMV8_OS_LINUX) || \
++-    defined(ARMV8_OS_FUCHSIA) || defined(ARMV8_OS_IOS)
+++    defined(ARMV8_OS_FUCHSIA) || defined(ARMV8_OS_IOS) || \
+++    defined(ARMV8_OS_FREEBSD)
++ #include <pthread.h>
++ #endif
++ 
++@@ -48,6 +49,9 @@
++ #elif defined(ARMV8_OS_LINUX)
++ #include <asm/hwcap.h>
++ #include <sys/auxv.h>
+++#elif defined(ARMV8_OS_FREEBSD)
+++#include <sys/auxv.h>
+++#include <machine/elf.h>
++ #elif defined(ARMV8_OS_FUCHSIA)
++ #include <zircon/features.h>
++ #include <zircon/syscalls.h>
++@@ -69,7 +73,7 @@
++ #if defined(ARMV8_OS_ANDROID) || defined(ARMV8_OS_LINUX) || \
++     defined(ARMV8_OS_MACOS) || defined(ARMV8_OS_FUCHSIA) || \
++     defined(X86_NOT_WINDOWS) || defined(ARMV8_OS_IOS) || \
++-    defined(RISCV_RVV)
+++    defined(ARMV8_OS_FREEBSD) || defined(RISCV_RVV)
++ #if !defined(ARMV8_OS_MACOS)
++ // _cpu_check_features() doesn't need to do anything on mac/arm since all
++ // features are known at build time, so don't call it.
++@@ -122,6 +126,12 @@
++     unsigned long features = getauxval(AT_HWCAP2);
++     arm_cpu_enable_crc32 = !!(features & HWCAP2_CRC32);
++     arm_cpu_enable_pmull = !!(features & HWCAP2_PMULL);
+++#elif defined(ARMV8_OS_FREEBSD) && defined(__aarch64__)
+++    unsigned long features = 0;
+++    if (elf_aux_info(AT_HWCAP, &features, sizeof(features)) != 0)
+++        features = 0;
+++    arm_cpu_enable_crc32 = !!(features & HWCAP_CRC32);
+++    arm_cpu_enable_pmull = !!(features & HWCAP_PMULL);
++ #elif defined(ARMV8_OS_FUCHSIA)
++     uint32_t features;
++     zx_status_t rc = zx_system_get_features(ZX_FEATURE_KIND_CPU, &features);

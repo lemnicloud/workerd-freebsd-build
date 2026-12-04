@@ -1,0 +1,698 @@
+From 94ecc315a399ec2f9a52a380eb8a1583b250aaaa Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@localhost>
+Date: Fri, 4 Dec 2026 11:03:05 +0700
+Subject: [PATCH] build: add FreeBSD platform, toolchains and Bazel configs
+
+Adds --config=freebsd (+ freebsd-x64 / freebsd-arm64): system clang/lld/libc++,
+no perfetto, FreeBSD constraint in BUILD.bazel and zlib (incl. aarch64),
+and system-tool toolchains (tar, coreutils, node, esbuild, python) used in
+place of the Linux-only hermetic ones.
+---
+ .bazelrc                                      |   4 +
+ BUILD.bazel                                   |   7 +
+ MODULE.bazel                                  |   1 +
+ build/BUILD.zlib                              |  20 +++
+ build/deps/freebsd_toolchains.MODULE.bazel    |  24 +++
+ build/freebsd.bazelrc                         |  62 +++++++
+ build/toolchains/bsd_tar_freebsd/BUILD.bazel  |  33 ++++
+ build/toolchains/bsd_tar_freebsd/tar.sh       |   2 +
+ .../toolchains/coreutils_freebsd/BUILD.bazel  |  17 ++
+ .../toolchains/coreutils_freebsd/coreutils.sh |   7 +
+ build/toolchains/esbuild_freebsd/BUILD.bazel  |  25 +++
+ build/toolchains/esbuild_freebsd/launcher.js  | 154 ++++++++++++++++++
+ .../esbuild_freebsd/plugins/bazel-sandbox.js  | 101 ++++++++++++
+ build/toolchains/nodejs_freebsd/BUILD.bazel   |  27 +++
+ build/toolchains/python_freebsd/BUILD.bazel   |  24 +++
+ 15 files changed, 508 insertions(+)
+ create mode 100644 build/deps/freebsd_toolchains.MODULE.bazel
+ create mode 100644 build/freebsd.bazelrc
+ create mode 100644 build/toolchains/bsd_tar_freebsd/BUILD.bazel
+ create mode 100755 build/toolchains/bsd_tar_freebsd/tar.sh
+ create mode 100644 build/toolchains/coreutils_freebsd/BUILD.bazel
+ create mode 100755 build/toolchains/coreutils_freebsd/coreutils.sh
+ create mode 100644 build/toolchains/esbuild_freebsd/BUILD.bazel
+ create mode 100755 build/toolchains/esbuild_freebsd/launcher.js
+ create mode 100644 build/toolchains/esbuild_freebsd/plugins/bazel-sandbox.js
+ create mode 100644 build/toolchains/nodejs_freebsd/BUILD.bazel
+ create mode 100644 build/toolchains/python_freebsd/BUILD.bazel
+
+diff --git a/.bazelrc b/.bazelrc
+index 6fddee7..f9aaaa9 100644
+--- a/.bazelrc
++++ b/.bazelrc
+@@ -42,6 +42,7 @@ common --@bazel_tools//tools/test:incompatible_use_default_test_toolchain=False
+ # Import CI-specific configuration. As the amount of custom configuration settings we use grows,
+ # consider moving more flags out to separate files.
+ import %workspace%/build/ci.bazelrc
++import %workspace%/build/freebsd.bazelrc
+ import %workspace%/build/rust_lint.bazelrc
+ import %workspace%/build/tools/clang_tidy/clang_tidy.bazelrc
+ 
+@@ -411,6 +412,9 @@ build:unix --cxxopt='-Wsuggest-override'
+ 
+ build:linux --config=unix
+ build:macos --config=unix
++build:freebsd --config=unix
++# Must come after `build:unix --config=perfetto` is expanded: Perfetto is not verified on FreeBSD.
++build:freebsd --config=no-perfetto
+ 
+ # Disable the deprecated rules_cc macOS toolchain – no need to configure this since we always use
+ # the apple_support one, this will be removed in the future. See https://github.com/bazelbuild/rules_cc/issues/754
+diff --git a/BUILD.bazel b/BUILD.bazel
+index dfa9e3f..7796495 100644
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -121,11 +121,18 @@ config_setting(
+     visibility = ["//visibility:public"],
+ )
+ 
++config_setting(
++    name = "is_freebsd",
++    constraint_values = ["@platforms//os:freebsd"],
++    visibility = ["//visibility:public"],
++)
++
+ selects.config_setting_group(
+     name = "is_unix",
+     match_any = [
+         ":is_linux",
+         ":is_macos",
++        ":is_freebsd",
+     ],
+     visibility = ["//visibility:public"],
+ )
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 37246c9..8663f61 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -23,6 +23,7 @@ include("//build/deps:v8.MODULE.bazel")
+ include("//build/deps:llvm.MODULE.bazel")
+ include("//build/deps:oci.MODULE.bazel")
+ include("//build/deps/formatters:rustfmt.MODULE.bazel")
++include("//build/deps:freebsd_toolchains.MODULE.bazel")
+ 
+ # The parent of the sanitizer configs' target platforms (see
+ # //build/bazelflare:base_target_platform.bzl).
+diff --git a/build/BUILD.zlib b/build/BUILD.zlib
+index d4f7aaa..e09d2d8 100644
+--- a/build/BUILD.zlib
++++ b/build/BUILD.zlib
+@@ -28,6 +28,14 @@ selects.config_setting_group(
+     ],
+ )
+ 
++selects.config_setting_group(
++    name = "x86_freebsd",
++    match_all = [
++        "@platforms//cpu:x86_64",
++        "@platforms//os:freebsd",
++    ],
++)
++
+ selects.config_setting_group(
+     name = "x86_windows",
+     match_all = [
+@@ -44,6 +52,14 @@ selects.config_setting_group(
+     ],
+ )
+ 
++selects.config_setting_group(
++    name = "arm64_freebsd",
++    match_all = [
++        "@platforms//cpu:aarch64",
++        "@platforms//os:freebsd",
++    ],
++)
++
+ selects.config_setting_group(
+     name = "arm64_macos",
+     match_all = [
+@@ -96,6 +112,7 @@ cc_library(
+     }) + select({
+         ":x86_linux": ["X86_NOT_WINDOWS"],
+         ":x86_macos": ["X86_NOT_WINDOWS"],
++        ":x86_freebsd": ["X86_NOT_WINDOWS"],
+         ":x86_windows": ["X86_WINDOWS"],
+         "//conditions:default": [],
+     }),
+@@ -120,6 +137,7 @@ cc_library(
+         "ZLIB_IMPLEMENTATION",
+     ] + select({
+         "@platforms//os:linux": ["ARMV8_OS_LINUX"],
++        "@platforms//os:freebsd": ["ARMV8_OS_FREEBSD"],
+         "@platforms//os:macos": ["ARMV8_OS_MACOS"],
+         "@platforms//os:windows": ["ARMV8_OS_WINDOWS"],
+     }),
+@@ -252,8 +270,10 @@ cc_library(
+     }) + select({
+         ":x86_linux": ["X86_NOT_WINDOWS"],
+         ":x86_macos": ["X86_NOT_WINDOWS"],
++        ":x86_freebsd": ["X86_NOT_WINDOWS"],
+         ":x86_windows": ["X86_WINDOWS"],
+         ":arm64_linux": ["ARMV8_OS_LINUX"],
++        ":arm64_freebsd": ["ARMV8_OS_FREEBSD"],
+         "arm64_macos": ["ARMV8_OS_MACOS"],
+         "arm64_windows": ["ARMV8_OS_WINDOWS"],
+         "//conditions:default": [],
+diff --git a/build/deps/freebsd_toolchains.MODULE.bazel b/build/deps/freebsd_toolchains.MODULE.bazel
+new file mode 100644
+index 0000000..328bb47
+--- /dev/null
++++ b/build/deps/freebsd_toolchains.MODULE.bazel
+@@ -0,0 +1,24 @@
++# tar.bzl is a transitive dep from aspect_rules_js, add as direct for toolchain access.
++bazel_dep(name = "tar.bzl", version = "0.7.0")
++
++# FreeBSD toolchain overrides.
++# aspect_rules_js ships pre-built binaries of yq and coreutils for Linux/macOS/Windows
++# but not FreeBSD. We patch it to fall back to system-installed tools.
++#
++# Required FreeBSD system packages: go-yq
++
++single_version_override(
++    module_name = "aspect_rules_js",
++    patches = ["//:patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch"],
++    patch_strip = 1,
++)
++
++# rules_rust: the FreeBSD host-triple patch (0005) lives in build/deps/gen/build_deps.MODULE.bazel
++# next to upstream's rules_rust patches, because a module takes only one single_version_override.
++
++single_version_override(
++    module_name = "rules_python",
++    patches = ["//:patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch"],
++    patch_strip = 1,
++)
++
+diff --git a/build/freebsd.bazelrc b/build/freebsd.bazelrc
+new file mode 100644
+index 0000000..db7f17d
+--- /dev/null
++++ b/build/freebsd.bazelrc
+@@ -0,0 +1,62 @@
++# FreeBSD-specific build configuration
++# FreeBSD ships clang/libc++/lld natively, matching workerd's Linux toolchain.
++#
++# Before building, run: sh tools/freebsd/setup.sh
++# This generates build/freebsd-local.bazelrc with machine-specific paths.
++
++# Import machine-specific paths (generated by tools/freebsd/setup.sh)
++try-import %workspace%/build/freebsd-local.bazelrc
++
++# FreeBSD uses libc++ as the default C++ standard library.
++# Unlike Linux, it is dynamically linked by default (system-wide).
++build:freebsd --cxxopt='-stdlib=libc++' --host_cxxopt='-stdlib=libc++'
++build:freebsd --linkopt='-stdlib=libc++' --host_linkopt='-stdlib=libc++'
++
++# Use system lld (shipped with FreeBSD base)
++build:freebsd --linkopt="-fuse-ld=lld"
++
++# Link math library (ceilf, etc. are in libm on FreeBSD)
++build:freebsd --linkopt="-lm" --host_linkopt="-lm"
++
++# Link execinfo library (backtrace, backtrace_symbols are in libexecinfo on FreeBSD)
++build:freebsd --linkopt="-lexecinfo" --host_linkopt="-lexecinfo"
++
++# Enable PIC (same as Linux)
++build:freebsd --force_pic
++
++# Garbage collect unused sections (same as Linux)
++build:freebsd --linkopt="-Wl,--gc-sections"
++build:freebsd --copt="-ffunction-sections" --host_copt="-ffunction-sections"
++build:freebsd --copt="-fdata-sections" --host_copt="-fdata-sections"
++
++# Use external_include_paths feature (same as Linux)
++build:freebsd --features=external_include_paths --host_features=external_include_paths
++
++# FreeBSD: _LIBCPP_REMOVE_TRANSITIVE_INCLUDES (from unix config) breaks POSIX
++# function visibility (fdopen, S_IFMT) for external deps on FreeBSD.
++# Force-include <stdio.h> and <sys/stat.h> for capnp to ensure visibility.
++build:freebsd --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
++build:freebsd --host_per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
++
++# FreeBSD uses jemalloc as the default system allocator.
++# Disable tcmalloc (Linux-only) explicitly.
++build:freebsd --//src/workerd/server:use_tcmalloc=False
++
++# Perfetto is disabled via `build:freebsd --config=no-perfetto` in .bazelrc (it has to be ordered
++# after `build:unix --config=perfetto`).
++
++# Strip optimized builds (123MB → ~60MB). Debug builds keep symbols.
++build:freebsd --strip=always
++
++# Register FreeBSD toolchains. Most Bazel rules only ship pre-built binaries for
++# Linux/macOS/Windows. These point to system-installed equivalents on FreeBSD.
++build:freebsd --extra_toolchains=//build/toolchains/python_freebsd:all
++build:freebsd --extra_toolchains=//build/toolchains/bsd_tar_freebsd:all
++build:freebsd --extra_toolchains=//build/toolchains/coreutils_freebsd:all
++build:freebsd --extra_toolchains=//build/toolchains/nodejs_freebsd:all
++build:freebsd --extra_toolchains=//build/toolchains/esbuild_freebsd:all
++
++# Architecture-specific ISA flags (Bazel cannot tell the CPU inside .bazelrc, so pick one):
++#   amd64: --config=freebsd-x64     arm64: --config=freebsd-arm64
++build:freebsd-x64 --config=freebsd --config=x64-release
++build:freebsd-arm64 --config=freebsd --config=arm64-release
+diff --git a/build/toolchains/bsd_tar_freebsd/BUILD.bazel b/build/toolchains/bsd_tar_freebsd/BUILD.bazel
+new file mode 100644
+index 0000000..7710acf
+--- /dev/null
++++ b/build/toolchains/bsd_tar_freebsd/BUILD.bazel
+@@ -0,0 +1,33 @@
++load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
++load("@tar.bzl//tar/toolchain:toolchain.bzl", "tar_toolchain")
++
++# FreeBSD ships bsdtar as the default /usr/bin/tar.
++genrule(
++    name = "tar_wrapper",
++    outs = ["tar_bin"],
++    cmd = "echo '#!/bin/sh\nexec /usr/bin/tar \"$$@\"' > $@ && chmod +x $@",
++    executable = True,
++)
++
++tar_toolchain(
++    name = "bsdtar_toolchain",
++    binary = ":tar_wrapper",
++)
++
++toolchain(
++    name = "freebsd_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":bsdtar_toolchain",
++    toolchain_type = "@tar.bzl//tar/toolchain:type",
++)
++
++toolchain(
++    name = "freebsd_target_toolchain",
++    target_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":bsdtar_toolchain",
++    toolchain_type = "@tar.bzl//tar/toolchain:target_type",
++)
+diff --git a/build/toolchains/bsd_tar_freebsd/tar.sh b/build/toolchains/bsd_tar_freebsd/tar.sh
+new file mode 100755
+index 0000000..bc64966
+--- /dev/null
++++ b/build/toolchains/bsd_tar_freebsd/tar.sh
+@@ -0,0 +1,2 @@
++#!/bin/sh
++exec /usr/bin/tar "$@"
+diff --git a/build/toolchains/coreutils_freebsd/BUILD.bazel b/build/toolchains/coreutils_freebsd/BUILD.bazel
+new file mode 100644
+index 0000000..daafea7
+--- /dev/null
++++ b/build/toolchains/coreutils_freebsd/BUILD.bazel
+@@ -0,0 +1,17 @@
++load("@bazel_lib//lib/private:coreutils_toolchain.bzl", "coreutils_toolchain")
++
++exports_files(["coreutils.sh"])
++
++coreutils_toolchain(
++    name = "coreutils_toolchain",
++    binary = ":coreutils.sh",
++)
++
++toolchain(
++    name = "freebsd_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":coreutils_toolchain",
++    toolchain_type = "@bazel_lib//lib:coreutils_toolchain_type",
++)
+diff --git a/build/toolchains/coreutils_freebsd/coreutils.sh b/build/toolchains/coreutils_freebsd/coreutils.sh
+new file mode 100755
+index 0000000..ee21f77
+--- /dev/null
++++ b/build/toolchains/coreutils_freebsd/coreutils.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Multi-call wrapper for FreeBSD coreutils.
++# Bazel's aspect_bazel_lib expects a single multi-call binary that takes
++# the command name as the first argument (e.g., coreutils cp src dst).
++cmd="$1"
++shift
++exec "/usr/local/bin/uu-${cmd}" "$@" 2>/dev/null || exec "${cmd}" "$@"
+diff --git a/build/toolchains/esbuild_freebsd/BUILD.bazel b/build/toolchains/esbuild_freebsd/BUILD.bazel
+new file mode 100644
+index 0000000..56a991c
+--- /dev/null
++++ b/build/toolchains/esbuild_freebsd/BUILD.bazel
+@@ -0,0 +1,25 @@
++load("@aspect_rules_esbuild//esbuild:toolchain.bzl", "esbuild_toolchain")
++load("@aspect_rules_js//js:defs.bzl", "js_binary")
++
++# Local copy of the esbuild launcher from aspect_rules_esbuild.
++# Needed because js_binary can't reference files from external repos.
++js_binary(
++    name = "launcher",
++    entry_point = "launcher.js",
++    data = glob(["plugins/*.js"]),
++)
++
++esbuild_toolchain(
++    name = "esbuild_toolchain_impl",
++    launcher = ":launcher",
++    target_tool_path = "/usr/local/bin/esbuild",
++)
++
++toolchain(
++    name = "freebsd_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":esbuild_toolchain_impl",
++    toolchain_type = "@aspect_rules_esbuild//esbuild:toolchain_type",
++)
+diff --git a/build/toolchains/esbuild_freebsd/launcher.js b/build/toolchains/esbuild_freebsd/launcher.js
+new file mode 100755
+index 0000000..aea3b69
+--- /dev/null
++++ b/build/toolchains/esbuild_freebsd/launcher.js
+@@ -0,0 +1,154 @@
++// Copied from @aspect_rules_esbuild//esbuild/private/launcher.js (v0.25.1)
++// To update: cp $(bazel info output_base)/external/aspect_rules_esbuild+/esbuild/private/launcher.js .
++//            cp $(bazel info output_base)/external/aspect_rules_esbuild+/esbuild/private/plugins/*.js plugins/
++if (!process.env.ESBUILD_BINARY_PATH) {
++  console.error('Expected environment variable ESBUILD_BINARY_PATH to be set')
++  process.exit(1)
++}
++// Adjust the path to first walk out from the cwd, which is set to the bazel bin directory.
++const { join, normalize } = require('path')
++process.env.ESBUILD_BINARY_PATH = normalize(
++  join('..', '..', '..', process.env.ESBUILD_BINARY_PATH)
++)
++
++const { readFileSync, writeFileSync } = require('fs')
++const { pathToFileURL } = require('url')
++const esbuild = require('esbuild')
++const { bazelSandboxPlugin } = require('./plugins/bazel-sandbox.js')
++
++function getFlag(flag, required = true) {
++  const argvFlag = process.argv.find((arg) => arg.startsWith(`${flag}=`))
++  if (!argvFlag) {
++    if (required) {
++      console.error(`Expected flag '${flag}' passed to launcher, but not found`)
++      process.exit(1)
++    }
++    return
++  }
++  return argvFlag.split('=')[1]
++}
++
++function getEsbuildArgs(paramsFilePath) {
++  try {
++    return JSON.parse(readFileSync(paramsFilePath, { encoding: 'utf8' }))
++  } catch (e) {
++    console.error('Error while reading esbuild flags param file', e)
++    process.exit(1)
++  }
++}
++
++async function processConfigFile(configFilePath, existingArgs = {}) {
++  const fullConfigFileUrl = pathToFileURL(join(process.cwd(), configFilePath))
++  let config
++  try {
++    config = await import(fullConfigFileUrl)
++  } catch (e) {
++    console.error(
++      `Error while loading configuration '${fullConfigFileUrl}':\n`,
++      e
++    )
++    process.exit(1)
++  }
++
++  if (!config.default) {
++    console.error(
++      `Config file '${configFilePath}' was loaded, but did not export a configuration object as default`
++    )
++    process.exit(1)
++  }
++
++  config = config.default
++
++  // These keys of the config can not be overriden
++  const IGNORED_CONFIG_KEYS = [
++    'bundle',
++    'entryPoints',
++    'external',
++    'metafile',
++    'outdir',
++    'outfile',
++    'preserveSymlinks',
++    'sourcemap',
++    'splitting',
++  ]
++
++  const MERGE_CONFIG_KEYS = ['define']
++
++  return Object.entries(config).reduce((prev, [key, value]) => {
++    if (value === null || value === void 0) {
++      return prev
++    }
++
++    if (IGNORED_CONFIG_KEYS.includes(key)) {
++      console.error(
++        `[WARNING] esbuild configuration property '${key}' from '${configFilePath}' will be ignored and overridden`
++      )
++    } else if (
++      MERGE_CONFIG_KEYS.includes(key) &&
++      existingArgs.hasOwnProperty(key)
++    ) {
++      // values from the rule override the config file
++      // perform a naive merge
++      if (Array.isArray(value)) {
++        prev[key] = [...value, ...existingArgs[key]]
++      } else if (typeof value === 'object') {
++        prev[key] = {
++          ...value,
++          ...existingArgs[key],
++        }
++      } else {
++        // can't merge
++        console.error(
++          `[WARNING] esbuild configuration property '${key}' from '${configFilePath}' could not be merged`
++        )
++      }
++    } else {
++      prev[key] = value
++    }
++    return prev
++  }, {})
++}
++
++async function runOneBuild(args, userArgsFilePath, configFilePath) {
++  if (userArgsFilePath) {
++    args = {
++      ...args,
++      ...getEsbuildArgs(userArgsFilePath),
++    }
++  }
++
++  if (configFilePath) {
++    const config = await processConfigFile(configFilePath, args)
++    args = {
++      ...args,
++      ...config,
++    }
++  }
++
++  const plugins = []
++  if (!!process.env.ESBUILD_BAZEL_SANDBOX_PLUGIN) {
++    // onResolve plugin, must be first to occur.
++    plugins.push(bazelSandboxPlugin())
++  }
++  if (args.plugins !== undefined) {
++    plugins.push(...args.plugins)
++  }
++  args.plugins = plugins
++
++  try {
++    const result = await esbuild.build(args)
++    if (result.metafile) {
++      const metafile = getFlag('--metafile')
++      writeFileSync(metafile, JSON.stringify(result.metafile))
++    }
++  } catch (e) {
++    console.error(e)
++    process.exit(1)
++  }
++}
++
++runOneBuild(
++  getEsbuildArgs(getFlag('--esbuild_args')),
++  getFlag('--user_args', false),
++  getFlag('--config_file', false)
++)
+diff --git a/build/toolchains/esbuild_freebsd/plugins/bazel-sandbox.js b/build/toolchains/esbuild_freebsd/plugins/bazel-sandbox.js
+new file mode 100644
+index 0000000..5477b18
+--- /dev/null
++++ b/build/toolchains/esbuild_freebsd/plugins/bazel-sandbox.js
+@@ -0,0 +1,101 @@
++const path = require('path')
++const process = require('process')
++
++const bindir = process.env.BAZEL_BINDIR
++const execroot = process.env.JS_BINARY__EXECROOT
++
++// Under Bazel, esbuild will follow symlinks out of the sandbox when the sandbox is enabled. See https://github.com/aspect-build/rules_esbuild/issues/58.
++// This plugin using a separate resolver to detect if the the resolution has left the execroot (which is the root of the sandbox
++// when sandboxing is enabled) and patches the resolution back into the sandbox.
++function bazelSandboxPlugin() {
++  return {
++    name: 'bazel-sandbox',
++    setup(build) {
++      build.onResolve(
++        { filter: /./ },
++        async ({ path: importPath, ...otherOptions }) => {
++          // NB: these lines are to prevent infinite recursion when we call `build.resolve`.
++          if (otherOptions.pluginData) {
++            if (otherOptions.pluginData.executedSandboxPlugin) {
++              return
++            }
++          } else {
++            otherOptions.pluginData = {}
++          }
++          otherOptions.pluginData.executedSandboxPlugin = true
++
++          return await resolveInExecroot(build, importPath, otherOptions)
++        }
++      )
++    },
++  }
++}
++
++async function resolveInExecroot(build, importPath, otherOptions) {
++  const result = await build.resolve(importPath, otherOptions)
++
++  if (result.errors && result.errors.length) {
++    // There was an error resolving, just return the error as-is.
++    return result
++  }
++
++  // External modules are intentionally outside the bundle and don't need path validation
++  if (result.external) {
++    if (!!process.env.JS_BINARY__LOG_DEBUG) {
++      console.error(
++        `DEBUG: [bazel-sandbox] skipping sandbox validation for external module: ${result.path}`
++      )
++    }
++    return result
++  }
++
++  if (
++    !result.path.startsWith('.') &&
++    !result.path.startsWith('/') &&
++    !result.path.startsWith('\\')
++  ) {
++    // Not a relative or absolute path. Likely a module resolution that is marked "external"
++    return result
++  }
++
++  return correctImportPath(result, otherOptions, false)
++}
++
++function correctImportPath(result, otherOptions, firstEntry) {
++  // If esbuild attempts to leave the execroot, map the path back into the execroot.
++  if (!result.path.startsWith(execroot)) {
++    // A relative path that is marked as external. If it was not marked as external, it would error in the build.resolve call.
++    // We need to make it an absolute path from its importer and then re-attempt correcting it to be within the execroot.
++    if (result.path.startsWith("..")) {
++      const absPath = path.resolve(otherOptions.importer, result.path)
++      if (!!process.env.JS_BINARY__LOG_DEBUG) {
++        console.error(
++          `DEBUG: [bazel-sandbox] relative & external path found ${result.path}, making absolute relative to its importer ${otherOptions.importer} and then reattempting making it relative to the execroot (${execroot}): ${absPath}`
++        )
++      }
++      result.path = absPath
++      return correctImportPath(result, otherOptions, true)
++    }
++
++    // If it tried to leave bazel-bin, error out completely.
++    if (!result.path.includes(bindir)) {
++      throw new Error(
++        `Error: esbuild resolved a path outside of BAZEL_BINDIR (${bindir}): ${result.path}`
++      )
++    }
++    // Otherwise remap the bindir-relative path
++    const correctedPath = path.join(
++      execroot,
++      result.path.substring(result.path.indexOf(bindir))
++    )
++    if (!!process.env.JS_BINARY__LOG_DEBUG) {
++      console.error(
++        `DEBUG: [bazel-sandbox] correcting esbuild resolution ${result.path} that left the sandbox to ${correctedPath}.`
++      )
++    }
++    result.path = correctedPath
++  }
++  return result
++}
++
++module.exports = { bazelSandboxPlugin }
+diff --git a/build/toolchains/nodejs_freebsd/BUILD.bazel b/build/toolchains/nodejs_freebsd/BUILD.bazel
+new file mode 100644
+index 0000000..817ff72
+--- /dev/null
++++ b/build/toolchains/nodejs_freebsd/BUILD.bazel
+@@ -0,0 +1,27 @@
++load("@rules_nodejs//nodejs:toolchain.bzl", "nodejs_toolchain")
++
++# FreeBSD Node.js toolchain using system-installed node.
++# Node.js is available via: pkg install node22
++nodejs_toolchain(
++    name = "node_toolchain",
++    node_path = "/usr/local/bin/node",
++    npm_path = "/usr/local/bin/npm",
++)
++
++toolchain(
++    name = "freebsd_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":node_toolchain",
++    toolchain_type = "@rules_nodejs//nodejs:toolchain_type",
++)
++
++toolchain(
++    name = "freebsd_runtime_toolchain",
++    target_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":node_toolchain",
++    toolchain_type = "@rules_nodejs//nodejs:runtime_toolchain_type",
++)
+diff --git a/build/toolchains/python_freebsd/BUILD.bazel b/build/toolchains/python_freebsd/BUILD.bazel
+new file mode 100644
+index 0000000..52850fd
+--- /dev/null
++++ b/build/toolchains/python_freebsd/BUILD.bazel
+@@ -0,0 +1,24 @@
++load("@rules_python//python:py_runtime.bzl", "py_runtime")
++load("@rules_python//python:py_runtime_pair.bzl", "py_runtime_pair")
++
++# FreeBSD Python runtime using system-installed Python 3.13.
++# Required: pkg install python313
++py_runtime(
++    name = "python3_runtime",
++    interpreter_path = "/usr/local/bin/python3.13",
++    python_version = "PY3",
++)
++
++py_runtime_pair(
++    name = "python_runtimes",
++    py3_runtime = ":python3_runtime",
++)
++
++toolchain(
++    name = "freebsd_python_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:freebsd",
++    ],
++    toolchain = ":python_runtimes",
++    toolchain_type = "@bazel_tools//tools/python:toolchain_type",
++)
