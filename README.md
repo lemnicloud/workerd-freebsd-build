@@ -58,6 +58,7 @@ artifact is kept on the run.
   no build has finished linking yet, and the binary has not been run on FreeBSD yet. Expect fixes.
 * V8 compiles twice (Linux copy for the build tools, FreeBSD copy for the binary), so a hosted 4 vCPU
   runner may need more than one run. The workflow saves the Bazel cache even when the build step times
-  out, and a re-run continues from it. The Actions cache holds at most 10 GB per repository, so for
-  routine releases a larger or self-hosted Linux runner is the safer choice.
+  out, and a re-run continues from it. The Actions cache holds at most 10 GB per repository, so the
+  saved cache is trimmed to 9 GB (least recently used first) and each re-run only keeps part of the
+  previous progress. For routine releases a larger or self-hosted Linux runner is the safer choice.
 * The native path (`docs/BUILD-FREEBSD.md`) has never completed a build either.

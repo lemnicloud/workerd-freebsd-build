@@ -48,17 +48,20 @@ series (`0001`-`0004`):
   latter). There is no swap on hosted runners, so don't raise `--jobs`.
 * Time: V8 is the long pole and compiles twice. Expect several hours on 4 vCPU. The workflow keeps a
   Bazel disk cache in the Actions cache: if the first run hits the time limit, re-run it and it continues
-  from the cache. The Actions cache is limited to 10 GB per repository, so a full `-c opt` disk cache may
-  not fit. If it doesn't, use a larger runner or a self-hosted Linux runner.
+  from the cache. The Actions cache is limited to 10 GB per repository, so the workflow saves only the
+  disk cache (the repository cache is re-downloaded) and first trims it to `CACHE_MAX_SIZE` (9 GB,
+  uncompressed) with `tools/cross/trim-disk-cache.sh`, deleting the least recently used entries. A
+  trimmed entry is only a cache miss on the next run. If a full `-c opt` cache is much larger than that,
+  re-runs make less progress each time: use a larger runner or a self-hosted Linux runner.
 
 ## Release workflow
 
 `.github/workflows/release.yml` runs on `ubuntu-latest`:
 
 1. frees disk space with `mathio/gha-cleanup` v1.1.2 (pinned by commit, `remove-browsers: true`) and puts Bazel on `/mnt`,
-2. restores the Bazel disk and repository cache,
+2. restores the Bazel disk cache,
 3. runs `tools/cross/build.sh "$VERSION"` (step limit 320 min),
-4. saves the cache, even when the build failed or timed out,
+4. stops Bazel, trims the disk cache to 9 GB and saves it, even when the build failed or timed out,
 5. on `release: published` uploads `workerd-v<VERSION>-freebsd-amd64.tar.zst` and `.sha256` to the
    release. On `workflow_dispatch` it keeps them as a workflow artifact.
 

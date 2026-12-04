@@ -54,9 +54,7 @@ jobs:
       - name: Restore Bazel cache
         uses: actions/cache/restore@v4
         with:
-          path: |
-            /mnt/bazel/disk
-            /mnt/bazel/repo
+          path: /mnt/bazel/disk
           key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-
@@ -81,13 +79,29 @@ jobs:
           tools/cross/build.sh "${VERSION}"
           ls -l artifacts
 
+      # The Actions cache holds 10 GB per repository, so only the disk cache (compile results) is
+      # saved, trimmed to CACHE_MAX_SIZE least recently used first. The repository cache (downloads)
+      # is re-fetched each run. The limit is on the uncompressed size, so the saved archive always
+      # fits; raise it if the "Save Bazel cache" log shows the archive well under 10 GB.
+      - name: Trim Bazel cache
+        if: always()
+        env:
+          CACHE_MAX_SIZE: 9G
+        run: |
+          set -eu
+          # Stop the Bazel server (it may still be running after a timeout) so nothing writes meanwhile.
+          if [ -d /mnt/work/workerd ]; then
+            bazelisk="$(command -v bazelisk || echo /mnt/work/bazelisk)"
+            (cd /mnt/work/workerd && "${bazelisk}" --output_user_root=/mnt/bazel/root shutdown) || true
+          fi
+          pkill -f -- '--output_user_root=/mnt/bazel/root' || true
+          tools/cross/trim-disk-cache.sh /mnt/bazel/disk "${CACHE_MAX_SIZE}"
+
       - name: Save Bazel cache
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: |
-            /mnt/bazel/disk
-            /mnt/bazel/repo
+          path: /mnt/bazel/disk
           key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload to release
