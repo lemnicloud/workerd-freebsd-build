@@ -1,4 +1,4 @@
-From 256bb5a167909fdcb9be6db5c1f822315b8ab229 Mon Sep 17 00:00:00 2001
+From 363300b115bd7db08ff15bcd234e89a97739307a Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 11:03:05 +0700
 Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
@@ -19,13 +19,15 @@ Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
  ...01-Add-FreeBSD-system-tool-fallbacks.patch | 120 ++++++++++++++++++
  ...stem-Python-on-unsupported-platforms.patch |  60 +++++++++
  ...05-Add-FreeBSD-host-triple-detection.patch |  34 +++++
- ...eBSD-platform-support-in-Bazel-build.patch |  93 ++++++++++++++
+ ...eBSD-platform-support-in-Bazel-build.patch |  66 ++++++++++
+ ...tThreadStackReservedLimit-on-FreeBSD.patch |  28 ++++
  ...reeBSD-aarch64-CPU-feature-detection.patch |  44 +++++++
- 10 files changed, 374 insertions(+), 3 deletions(-)
+ 11 files changed, 375 insertions(+), 3 deletions(-)
  create mode 100644 patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
  create mode 100644 patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
  create mode 100644 patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
  create mode 100644 patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
+ create mode 100644 patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
  create mode 100644 patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
 
 diff --git a/build/deps/build_deps.jsonc b/build/deps/build_deps.jsonc
@@ -361,10 +363,10 @@ index 0000000..47613b8
 +     "powerpc64le-unknown-linux-gnu": "rust_linux_powerpc64le",
 diff --git a/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
 new file mode 100644
-index 0000000..010f855
+index 0000000..22f108a
 --- /dev/null
 +++ b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,66 @@
 +--- a/bazel/config/BUILD.bazel
 ++++ b/bazel/config/BUILD.bazel
 +@@ -163,6 +163,11 @@
@@ -431,6 +433,13 @@ index 0000000..010f855
 +         ],
 +     }) + select({
 +         "@v8//bazel/config:v8_target_x64": [
+diff --git a/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch b/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
+new file mode 100644
+index 0000000..9e086d5
+--- /dev/null
++++ b/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
+@@ -0,0 +1,28 @@
++diff --git a/src/base/platform/platform-freebsd.cc b/src/base/platform/platform-freebsd.cc
 +--- a/src/base/platform/platform-freebsd.cc
 ++++ b/src/base/platform/platform-freebsd.cc
 +@@ -121,5 +121,24 @@

@@ -1,4 +1,4 @@
-From 742dda969fd11662e775267d74c9c8af04e426d2 Mon Sep 17 00:00:00 2001
+From a59bdd73ac078c24c5a52dcff12de68987e6ef7d Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 13:17:46 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
