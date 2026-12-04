@@ -1,4 +1,4 @@
-From 6f29600d35a3fb94e21f38d52eff32a1f6e37d93 Mon Sep 17 00:00:00 2001
+From 3d3c061215efad595ee884958af6dd189b274568 Mon Sep 17 00:00:00 2001
 From: Grok Bot <bot@localhost>
 Date: Fri, 4 Dec 2026 13:17:46 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
@@ -114,7 +114,7 @@ index 0000000..37a1791
 +build:freebsd-cross --host_per_file_copt=external/.*v8/src/torque@-fexceptions
 diff --git a/build/toolchains/freebsd_cross/BUILD.bazel b/build/toolchains/freebsd_cross/BUILD.bazel
 new file mode 100644
-index 0000000..4bcf100
+index 0000000..0a366af
 --- /dev/null
 +++ b/build/toolchains/freebsd_cross/BUILD.bazel
 @@ -0,0 +1,131 @@
@@ -159,9 +159,9 @@ index 0000000..4bcf100
 +    compiler = "clang",
 +    cpu = "freebsd",
 +    cxx_builtin_include_directories = [
-+        SYSROOT + "/usr/include",
-+        SYSROOT + "/usr/include/c++/v1",
-+        LLVM + "/lib/clang/22/include",
++        "%workspace%/" + SYSROOT + "/usr/include",
++        "%workspace%/" + SYSROOT + "/usr/include/c++/v1",
++        "%workspace%/" + LLVM + "/lib/clang/22/include",
 +    ],
 +    host_system_name = "x86_64-unknown-linux-gnu",
 +    target_libc = "freebsd",
