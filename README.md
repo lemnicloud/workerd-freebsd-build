@@ -21,8 +21,8 @@ tools/freebsd/, docs/BUILD-FREEBSD.md   secondary: native build on a FreeBSD hos
 | `0001` | `--config=freebsd`, `freebsd-x64`, `freebsd-arm64` (native); FreeBSD constraint in `BUILD.bazel`, zlib; system-tool toolchains (tar, coreutils, node, esbuild, python) for native builds |
 | `0002` | V8 FreeBSD platform patch, zlib aarch64 CPU detection, `rules_python`, `aspect_rules_js`, `rules_rust` patches, Rust FreeBSD triples |
 | `0003` | C++ source fixes: endianness, `process.h`, thread id, jsg stack-walker `mcontext`, sqlite metering |
-| `native/0004` | `.bazelrc`: drop a flag unknown to Bazel 9.2 (the FreeBSD `bazel9` package), `--lockfile_mode=update` for `--config=freebsd`. Native build only: the cross build uses upstream's Bazel 9.3.3 |
-| `0005` | `--config=freebsd-cross`: Linux x86_64 to FreeBSD x86_64 toolchain over a sha256-pinned FreeBSD 15.1 `base.txz` sysroot, Rust `x86_64-unknown-freebsd` target and repinned crate lockfile, V8 generator tools built for the exec (Linux) host |
+| `0004` | `--config=freebsd-cross`: Linux x86_64 to FreeBSD x86_64 toolchain over a sha256-pinned FreeBSD 15.1 `base.txz` sysroot, Rust `x86_64-unknown-freebsd` target and repinned crate lockfile, V8 generator tools built for the exec (Linux) host |
+| `native/0001` | `.bazelrc`: drop a flag unknown to Bazel 9.2 (the FreeBSD `bazel9` package), `--lockfile_mode=update` for `--config=freebsd`. Native build only: the cross build uses upstream's Bazel 9.3.3 |
 
 The series is written for workerd **v1.20261202.1**. A different tag will probably need the patches
 rebased (the V8, `rules_*` and Rust patches are tied to the pinned dependency versions in that tag).

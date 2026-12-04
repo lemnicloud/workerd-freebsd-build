@@ -10,8 +10,8 @@ tools/cross/build.sh 1.20261202.1
 
 ## How it works
 
-Patch `0005` adds `--config=freebsd-cross` (`build/freebsd-cross.bazelrc`) on top of the native FreeBSD
-series (`0001`-`0003`; the native-only `patches/native/0004` is not applied):
+Patch `0004` adds `--config=freebsd-cross` (`build/freebsd-cross.bazelrc`) on top of the native FreeBSD
+series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 
 * **Exec platform stays upstream's Linux setup.** The Linux toolchain, hermetic LLVM 22 over a Debian
   sysroot, plus hermetic node, Python, tar and Rust host tools, builds everything that runs during the
@@ -39,7 +39,7 @@ series (`0001`-`0003`; the native-only `patches/native/0004` is not applied):
   `external/+freebsd_sysroot+freebsd_sysroot_x86_64` and `external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm`.
   These are Bazel's canonical repo names for the pinned Bazel 9.3.3. If a new upstream tag changes
   `.bazelversion` and the naming scheme changes, compiles fail with missing headers or a missing clang,
-  and the paths in patch `0005` need updating.
+  and the paths in patch `0004` need updating.
 
 ## Resources
 
