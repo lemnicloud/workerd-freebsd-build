@@ -1,0 +1,1030 @@
+From 6f29600d35a3fb94e21f38d52eff32a1f6e37d93 Mon Sep 17 00:00:00 2001
+From: Grok Bot <bot@localhost>
+Date: Fri, 4 Dec 2026 13:17:46 +0700
+Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
+ (--config=freebsd-cross)
+
+* //build/toolchains/freebsd_cross: platform freebsd_x86_64 and a C++ toolchain that runs upstream's
+  hermetic Linux LLVM 22 with --target=x86_64-unknown-freebsd15.1 over a FreeBSD 15.1 base.txz sysroot
+  (@freebsd_sysroot_x86_64, sha256-pinned), lld, base libc++/libcxxrt
+* node runtime toolchain for target=freebsd: build-time JS tools run on the Linux exec host
+* rules_rust: x86_64-unknown-freebsd as an extra target triple; crate_universe lockfile repinned with
+  the FreeBSD triples
+* V8: build generator tools (torque, mksnapshot, bytecode/regexp generators) in the exec config
+  (zzzz-0039) and mirror upstream's target-only V8/ICU per-file copts for exec
+* build/freebsd-cross.bazelrc: --config=freebsd-cross
+---
+ .bazelrc                                      |   1 +
+ build/deps/freebsd_toolchains.MODULE.bazel    |  13 +
+ build/deps/rust.MODULE.bazel                  |   2 +-
+ build/freebsd-cross.bazelrc                   |  20 +
+ build/toolchains/freebsd_cross/BUILD.bazel    | 131 ++++++
+ build/toolchains/freebsd_cross/ar.sh          |   2 +
+ build/toolchains/freebsd_cross/clang.sh       |   9 +
+ build/toolchains/freebsd_cross/nm.sh          |   2 +
+ build/toolchains/freebsd_cross/objcopy.sh     |   2 +
+ build/toolchains/freebsd_cross/objdump.sh     |   2 +
+ build/toolchains/freebsd_cross/strip.sh       |   2 +
+ build/toolchains/freebsd_cross/sysroot.bzl    |  41 ++
+ deps/rust/cargo-bazel-lock.json               | 435 +++++++++++++++---
+ ...ator-tools-in-the-exec-configuration.patch |  11 +
+ 14 files changed, 597 insertions(+), 76 deletions(-)
+ create mode 100644 build/freebsd-cross.bazelrc
+ create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
+ create mode 100755 build/toolchains/freebsd_cross/ar.sh
+ create mode 100755 build/toolchains/freebsd_cross/clang.sh
+ create mode 100755 build/toolchains/freebsd_cross/nm.sh
+ create mode 100755 build/toolchains/freebsd_cross/objcopy.sh
+ create mode 100755 build/toolchains/freebsd_cross/objdump.sh
+ create mode 100755 build/toolchains/freebsd_cross/strip.sh
+ create mode 100644 build/toolchains/freebsd_cross/sysroot.bzl
+ create mode 100644 patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
+
+diff --git a/.bazelrc b/.bazelrc
+index 56d20d8..9f6e955 100644
+--- a/.bazelrc
++++ b/.bazelrc
+@@ -43,6 +43,7 @@ common --@bazel_tools//tools/test:incompatible_use_default_test_toolchain=False
+ # consider moving more flags out to separate files.
+ import %workspace%/build/ci.bazelrc
+ import %workspace%/build/freebsd.bazelrc
++import %workspace%/build/freebsd-cross.bazelrc
+ import %workspace%/build/rust_lint.bazelrc
+ import %workspace%/build/tools/clang_tidy/clang_tidy.bazelrc
+ 
+diff --git a/build/deps/freebsd_toolchains.MODULE.bazel b/build/deps/freebsd_toolchains.MODULE.bazel
+index 328bb47..3fe4502 100644
+--- a/build/deps/freebsd_toolchains.MODULE.bazel
++++ b/build/deps/freebsd_toolchains.MODULE.bazel
+@@ -22,3 +22,16 @@ single_version_override(
+     patch_strip = 1,
+ )
+ 
++
++# Linux -> FreeBSD cross builds (--config=freebsd-cross): the target sysroot, from FreeBSD 15.1's base.txz.
++# The sha256 is the one in https://download.freebsd.org/releases/amd64/15.1-RELEASE/MANIFEST.
++freebsd_sysroot = use_repo_rule("//build/toolchains/freebsd_cross:sysroot.bzl", "freebsd_sysroot")
++
++freebsd_sysroot(
++    name = "freebsd_sysroot_x86_64",
++    sha256 = "3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f",
++    urls = [
++        "https://download.freebsd.org/releases/amd64/15.1-RELEASE/base.txz",
++        "https://download.freebsd.org/ftp/releases/amd64/15.1-RELEASE/base.txz",
++    ],
++)
+diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
+index 7963a19..a7ee1c2 100644
+--- a/build/deps/rust.MODULE.bazel
++++ b/build/deps/rust.MODULE.bazel
+@@ -36,7 +36,7 @@ rust.toolchain(
+         "aarch64-unknown-freebsd": ["-Ctarget-feature=+crc"],
+         # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
+     },
+-    extra_target_triples = RUST_TARGET_TRIPLES,
++    extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
+     rustfmt_version = RUST_NIGHTLY_VERSION,
+     # Local tarballs first (aarch64 FreeBSD), then upstream.
+     urls = [
+diff --git a/build/freebsd-cross.bazelrc b/build/freebsd-cross.bazelrc
+new file mode 100644
+index 0000000..37a1791
+--- /dev/null
++++ b/build/freebsd-cross.bazelrc
+@@ -0,0 +1,20 @@
++# Linux x86_64 -> FreeBSD x86_64 cross build (spike). Host/exec stays upstream's hermetic Linux setup
++# (LLVM 22 + Debian sysroot, hermetic node/python/tar), only the target side is FreeBSD.
++common:freebsd-cross --lockfile_mode=update
++build:freebsd-cross --platforms=//build/toolchains/freebsd_cross:freebsd_x86_64
++build:freebsd-cross --extra_toolchains=//build/toolchains/freebsd_cross:cc_toolchain,//build/toolchains/freebsd_cross:node_runtime_toolchain
++build:freebsd-cross --config=no-perfetto
++build:freebsd-cross --config=x64-release
++# Target-only versions of build/freebsd.bazelrc (no --host_* flags: exec is Linux).
++build:freebsd-cross --linkopt=-lm --linkopt=-lexecinfo
++build:freebsd-cross --per_file_copt='external/.*capnp-cpp@-include,stdio.h,-include,sys/stat.h,-DSOMAXCONN=8192'
++build:freebsd-cross --//src/workerd/server:use_tcmalloc=False
++build:freebsd-cross --strip=always
++# The V8 generator tools now build in the exec configuration (patches/v8/zzzz-0039), and upstream only
++# sets these per-file options for the target configuration. Mirror them for exec.
++build:freebsd-cross --host_per_file_copt='external@-Wno-error'
++build:freebsd-cross --host_per_file_copt='external@-Wno-suggest-override'
++build:freebsd-cross --host_per_file_copt='external/.*v8@-Wno-unused-function'
++build:freebsd-cross --host_per_file_copt='external/.*com_googlesource_chromium_icu@-Wno-thread-safety-analysis'
++build:freebsd-cross --host_per_file_copt=external/.*v8@-fno-exceptions
++build:freebsd-cross --host_per_file_copt=external/.*v8/src/torque@-fexceptions
+diff --git a/build/toolchains/freebsd_cross/BUILD.bazel b/build/toolchains/freebsd_cross/BUILD.bazel
+new file mode 100644
+index 0000000..4bcf100
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/BUILD.bazel
+@@ -0,0 +1,131 @@
++load("@rules_cc//cc:defs.bzl", "cc_toolchain")
++load("@rules_cc//cc/private/toolchain:unix_cc_toolchain_config.bzl", "cc_toolchain_config")
++
++package(default_visibility = ["//visibility:public"])
++
++# Linux x86_64 -> FreeBSD x86_64 cross toolchain (--config=freebsd-cross, build/freebsd-cross.bazelrc).
++# Path of @freebsd_sysroot_x86_64 relative to the execroot (see build/deps/freebsd_toolchains.MODULE.bazel).
++SYSROOT = "external/+freebsd_sysroot+freebsd_sysroot_x86_64"
++
++LLVM = "external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm"
++
++platform(
++    name = "freebsd_x86_64",
++    constraint_values = [
++        "@platforms//os:freebsd",
++        "@platforms//cpu:x86_64",
++    ],
++)
++
++filegroup(
++    name = "all_files",
++    srcs = glob(["*.sh"]) + [
++        "@freebsd_sysroot_x86_64//:sysroot",
++        "@llvm_linux_x86_64_llvm//:clang",
++        "@llvm_linux_x86_64_llvm//:ld",
++        "@llvm_linux_x86_64_llvm//:include",
++        "@llvm_linux_x86_64_llvm//:ar",
++        "@llvm_linux_x86_64_llvm//:nm",
++        "@llvm_linux_x86_64_llvm//:objcopy",
++        "@llvm_linux_x86_64_llvm//:objdump",
++        "@llvm_linux_x86_64_llvm//:strip",
++    ],
++)
++
++cc_toolchain_config(
++    name = "config",
++    abi_libc_version = "freebsd",
++    abi_version = "clang",
++    compiler = "clang",
++    cpu = "freebsd",
++    cxx_builtin_include_directories = [
++        SYSROOT + "/usr/include",
++        SYSROOT + "/usr/include/c++/v1",
++        LLVM + "/lib/clang/22/include",
++    ],
++    host_system_name = "x86_64-unknown-linux-gnu",
++    target_libc = "freebsd",
++    target_system_name = "x86_64-unknown-freebsd15.1",
++    toolchain_identifier = "clang-x86_64-freebsd-cross",
++    tool_paths = {
++        "ar": "ar.sh",
++        "cpp": "clang.sh",
++        "gcc": "clang.sh",
++        "ld": "clang.sh",
++        "nm": "nm.sh",
++        "objcopy": "objcopy.sh",
++        "objdump": "objdump.sh",
++        "strip": "strip.sh",
++        "gcov": "/bin/false",
++        "llvm-cov": "/bin/false",
++    },
++    compile_flags = [
++        "-fstack-protector",
++        "-Wall",
++        "-Wthread-safety",
++        "-Wself-assign",
++        "-fcolor-diagnostics",
++        "-fno-omit-frame-pointer",
++    ],
++    cxx_flags = ["-stdlib=libc++"],
++    dbg_compile_flags = ["-g"],
++    opt_compile_flags = [
++        "-g0",
++        "-O2",
++        "-DNDEBUG",
++        "-ffunction-sections",
++        "-fdata-sections",
++    ],
++    link_flags = ["-fuse-ld=lld", "-Wl,-no-as-needed", "-Wl,-z,relro,-z,now", "-B" + LLVM + "/bin"],
++    link_libs = ["-lc++", "-lm"],
++    opt_link_flags = ["-Wl,--gc-sections"],
++    unfiltered_compile_flags = [
++        "-no-canonical-prefixes",
++        "-Wno-builtin-macro-redefined",
++        "-D__DATE__=\"redacted\"",
++        "-D__TIMESTAMP__=\"redacted\"",
++        "-D__TIME__=\"redacted\"",
++    ],
++    supports_start_end_lib = True,
++    archive_flags = [],
++    coverage_compile_flags = [],
++    coverage_link_flags = [],
++)
++
++cc_toolchain(
++    name = "cc",
++    all_files = ":all_files",
++    ar_files = ":all_files",
++    as_files = ":all_files",
++    compiler_files = ":all_files",
++    dwp_files = ":all_files",
++    linker_files = ":all_files",
++    objcopy_files = ":all_files",
++    strip_files = ":all_files",
++    supports_param_files = 1,
++    toolchain_config = ":config",
++)
++
++toolchain(
++    name = "cc_toolchain",
++    exec_compatible_with = [
++        "@platforms//os:linux",
++        "@platforms//cpu:x86_64",
++    ],
++    target_compatible_with = [
++        "@platforms//os:freebsd",
++        "@platforms//cpu:x86_64",
++    ],
++    toolchain = ":cc",
++    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
++)
++
++# Build-time JS tools that end up analyzed in the target configuration still run on the Linux exec
++# host, so the "runtime" node for a FreeBSD target is Linux node.
++toolchain(
++    name = "node_runtime_toolchain",
++    exec_compatible_with = ["@platforms//os:linux", "@platforms//cpu:x86_64"],
++    target_compatible_with = ["@platforms//os:freebsd", "@platforms//cpu:x86_64"],
++    toolchain = "@@rules_nodejs++node+nodejs_linux_amd64//:toolchain",
++    toolchain_type = "@rules_nodejs//nodejs:runtime_toolchain_type",
++)
+diff --git a/build/toolchains/freebsd_cross/ar.sh b/build/toolchains/freebsd_cross/ar.sh
+new file mode 100755
+index 0000000..1ce9142
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/ar.sh
+@@ -0,0 +1,2 @@
++#!/bin/bash
++exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-ar" "$@"
+diff --git a/build/toolchains/freebsd_cross/clang.sh b/build/toolchains/freebsd_cross/clang.sh
+new file mode 100755
+index 0000000..9be345f
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/clang.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# Cross C/C++ driver: upstream's hermetic Linux LLVM, targeting FreeBSD over the base.txz sysroot
++# (@freebsd_sysroot_x86_64). Paths are resolved relative to this script, which lives in the execroot
++# at build/toolchains/freebsd_cross, since Cargo build scripts call it from another directory.
++root="$(dirname "$0")/../../.."
++exec "$root/external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/clang" \
++  --target=x86_64-unknown-freebsd15.1 \
++  --sysroot="$root/external/+freebsd_sysroot+freebsd_sysroot_x86_64" \
++  "$@"
+diff --git a/build/toolchains/freebsd_cross/nm.sh b/build/toolchains/freebsd_cross/nm.sh
+new file mode 100755
+index 0000000..be97397
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/nm.sh
+@@ -0,0 +1,2 @@
++#!/bin/bash
++exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-nm" "$@"
+diff --git a/build/toolchains/freebsd_cross/objcopy.sh b/build/toolchains/freebsd_cross/objcopy.sh
+new file mode 100755
+index 0000000..9b9e43b
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/objcopy.sh
+@@ -0,0 +1,2 @@
++#!/bin/bash
++exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-objcopy" "$@"
+diff --git a/build/toolchains/freebsd_cross/objdump.sh b/build/toolchains/freebsd_cross/objdump.sh
+new file mode 100755
+index 0000000..fc4a3e0
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/objdump.sh
+@@ -0,0 +1,2 @@
++#!/bin/bash
++exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-objdump" "$@"
+diff --git a/build/toolchains/freebsd_cross/strip.sh b/build/toolchains/freebsd_cross/strip.sh
+new file mode 100755
+index 0000000..b5a96a2
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/strip.sh
+@@ -0,0 +1,2 @@
++#!/bin/bash
++exec "$(dirname "$0")/../../../external/toolchains_llvm++llvm+llvm_linux_x86_64_llvm/bin/llvm-strip" "$@"
+diff --git a/build/toolchains/freebsd_cross/sysroot.bzl b/build/toolchains/freebsd_cross/sysroot.bzl
+new file mode 100644
+index 0000000..e74fd8b
+--- /dev/null
++++ b/build/toolchains/freebsd_cross/sysroot.bzl
+@@ -0,0 +1,41 @@
++"""A FreeBSD sysroot for cross-compiling: the C library, libc++, libcxxrt and headers of a release's base.txz.
++
++base.txz is the whole base system; only ./lib, ./usr/lib and ./usr/include are kept (about 470 MB),
++which is what compiling and linking against FreeBSD needs.
++"""
++
++_KEEP = ["lib", "usr/lib", "usr/include"]
++
++def _freebsd_sysroot_impl(rctx):
++    rctx.download_and_extract(
++        url = rctx.attr.urls,
++        sha256 = rctx.attr.sha256,
++        type = "tar.xz",
++        output = "full",
++    )
++    full = rctx.path("full")
++    for path in _KEEP:
++        rctx.execute(["mkdir", "-p", str(rctx.path(path).dirname)])
++        result = rctx.execute(["mv", str(full.get_child(path)), str(rctx.path(path))])
++        if result.return_code != 0:
++            fail("base.txz has no {}: {}".format(path, result.stderr))
++    rctx.delete("full")
++
++    # Absolute symlinks would point at the host's root; none of them are libraries or headers we use.
++    rctx.execute(["find", ".", "-type", "l", "-lname", "/*", "-delete"])
++
++    # A source directory is staged as one symlink per action, not one per file.
++    rctx.file("BUILD.bazel", """filegroup(
++    name = "sysroot",
++    srcs = ["."],
++    visibility = ["//visibility:public"],
++)
++""")
++
++freebsd_sysroot = repository_rule(
++    implementation = _freebsd_sysroot_impl,
++    attrs = {
++        "sha256": attr.string(mandatory = True),
++        "urls": attr.string_list(mandatory = True),
++    },
++)
+diff --git a/deps/rust/cargo-bazel-lock.json b/deps/rust/cargo-bazel-lock.json
+index 097a0cc..0841541 100644
+--- a/deps/rust/cargo-bazel-lock.json
++++ b/deps/rust/cargo-bazel-lock.json
+@@ -2,13 +2,16 @@
+   "binary_crates": [
+     "capnpc 0.28.1"
+   ],
+-  "checksum": "abb94595f98fc210149456ab2993bc61ddd431264cd312ac51596973aa00a3fc",
++  "checksum": "1cf348c8b63b891faa85314e12acf0444e7033d1ba838e2fef3e35895fe77266",
+   "conditions": {
+     "aarch64-apple-darwin": [
+       "aarch64-apple-darwin"
+     ],
+     "aarch64-linux-android": [],
+     "aarch64-pc-windows-gnullvm": [],
++    "aarch64-unknown-freebsd": [
++      "aarch64-unknown-freebsd"
++    ],
+     "aarch64-unknown-linux-gnu": [
+       "aarch64-unknown-linux-gnu"
+     ],
+@@ -42,34 +45,46 @@
+     ],
+     "cfg(all(target_os = \"uefi\", getrandom_backend = \"efi_rng\"))": [],
+     "cfg(all(unix, not(target_os = \"android\"), not(target_vendor = \"apple\"), not(target_arch = \"wasm32\")))": [
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(all(unix, not(target_os = \"macos\")))": [
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(any())": [],
+     "cfg(any(target_arch = \"aarch64\", target_arch = \"x86\", target_arch = \"x86_64\"))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
+       "x86_64-pc-windows-msvc",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(any(target_arch = \"x86_64\", target_arch = \"x86\"))": [
+       "x86_64-apple-darwin",
+       "x86_64-pc-windows-msvc",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(any(target_arch = \"x86_64\", target_arch = \"x86\", target_arch = \"aarch64\", all(target_arch = \"wasm32\", target_feature = \"simd128\")))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
+       "x86_64-pc-windows-msvc",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+-    "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [],
++    "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
++      "aarch64-unknown-freebsd",
++      "x86_64-unknown-freebsd"
++    ],
+     "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [],
+     "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [],
+     "cfg(any(target_os = \"linux\", target_os = \"android\"))": [
+@@ -87,32 +102,43 @@
+     ],
+     "cfg(any(unix, target_os = \"hermit\", target_os = \"wasi\"))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(any(unix, target_os = \"wasi\"))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(any(unix, windows))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
+       "x86_64-pc-windows-msvc",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(not(windows))": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(target_arch = \"wasm32\")": [],
+     "cfg(target_os = \"android\")": [],
+-    "cfg(target_os = \"freebsd\")": [],
++    "cfg(target_os = \"freebsd\")": [
++      "aarch64-unknown-freebsd",
++      "x86_64-unknown-freebsd"
++    ],
+     "cfg(target_os = \"hermit\")": [],
+     "cfg(target_os = \"macos\")": [
+       "aarch64-apple-darwin",
+@@ -124,8 +150,10 @@
+     "cfg(target_os = \"wasi\")": [],
+     "cfg(unix)": [
+       "aarch64-apple-darwin",
++      "aarch64-unknown-freebsd",
+       "aarch64-unknown-linux-gnu",
+       "x86_64-apple-darwin",
++      "x86_64-unknown-freebsd",
+       "x86_64-unknown-linux-gnu"
+     ],
+     "cfg(windows)": [
+@@ -139,6 +167,9 @@
+     "x86_64-pc-windows-msvc": [
+       "x86_64-pc-windows-msvc"
+     ],
++    "x86_64-unknown-freebsd": [
++      "x86_64-unknown-freebsd"
++    ],
+     "x86_64-unknown-linux-gnu": [
+       "x86_64-unknown-linux-gnu"
+     ]
+@@ -887,10 +918,31 @@
+     },
+     "bumpalo 3.20.4": {
+       "common_attrs": {
+-        "crate_features": [
+-          "allocator-api2",
+-          "default"
+-        ],
++        "crate_features": {
++          "common": [
++            "allocator-api2"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "default"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "default"
++            ],
++            "x86_64-apple-darwin": [
++              "default"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "default"
++            ],
++            "x86_64-unknown-freebsd": [
++              "default"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "default"
++            ]
++          }
++        },
+         "deps": [
+           {
+             "id": "allocator-api2 0.2.21",
+@@ -1153,19 +1205,35 @@
+     },
+     "cc 1.11.3": {
+       "common_attrs": {
+-        "crate_features": [
+-          "parallel"
+-        ],
++        "crate_features": {
++          "common": [],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "parallel"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "parallel"
++            ],
++            "x86_64-apple-darwin": [
++              "parallel"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "parallel"
++            ],
++            "x86_64-unknown-freebsd": [
++              "parallel"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "parallel"
++            ]
++          }
++        },
+         "deps": {
+           "common": [
+             {
+               "id": "find-msvc-tools 0.1.15",
+               "target": "find_msvc_tools"
+             },
+-            {
+-              "id": "jobserver 0.1.35",
+-              "target": "jobserver"
+-            },
+             {
+               "id": "shlex 2.0.1",
+               "target": "shlex"
+@@ -1173,24 +1241,56 @@
+           ],
+           "selects": {
+             "aarch64-apple-darwin": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              },
+               {
+                 "id": "libc 0.2.191",
+                 "target": "libc"
+               }
+             ],
+             "aarch64-unknown-linux-gnu": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              },
+               {
+                 "id": "libc 0.2.191",
+                 "target": "libc"
+               }
+             ],
+             "x86_64-apple-darwin": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              },
++              {
++                "id": "libc 0.2.191",
++                "target": "libc"
++              }
++            ],
++            "x86_64-pc-windows-msvc": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              }
++            ],
++            "x86_64-unknown-freebsd": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              },
+               {
+                 "id": "libc 0.2.191",
+                 "target": "libc"
+               }
+             ],
+             "x86_64-unknown-linux-gnu": [
++              {
++                "id": "jobserver 0.1.35",
++                "target": "jobserver"
++              },
+               {
+                 "id": "libc 0.2.191",
+                 "target": "libc"
+@@ -3139,10 +3239,35 @@
+     },
+     "either 1.19.0": {
+       "common_attrs": {
+-        "crate_features": [
+-          "std",
+-          "use_std"
+-        ],
++        "crate_features": {
++          "common": [],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "std",
++              "use_std"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "std",
++              "use_std"
++            ],
++            "x86_64-apple-darwin": [
++              "std",
++              "use_std"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "std",
++              "use_std"
++            ],
++            "x86_64-unknown-freebsd": [
++              "std",
++              "use_std"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "std",
++              "use_std"
++            ]
++          }
++        },
+         "edition": "2021"
+       },
+       "library_target_name": "either",
+@@ -6799,10 +6924,18 @@
+             "os-poll"
+           ],
+           "selects": {
++            "aarch64-unknown-freebsd": [
++              "default",
++              "log"
++            ],
+             "aarch64-unknown-linux-gnu": [
+               "default",
+               "log"
+             ],
++            "x86_64-unknown-freebsd": [
++              "default",
++              "log"
++            ],
+             "x86_64-unknown-linux-gnu": [
+               "default",
+               "log"
+@@ -6812,6 +6945,12 @@
+         "deps": {
+           "common": [],
+           "selects": {
++            "aarch64-unknown-freebsd": [
++              {
++                "id": "log 0.4.35",
++                "target": "log"
++              }
++            ],
+             "aarch64-unknown-linux-gnu": [
+               {
+                 "id": "log 0.4.35",
+@@ -6836,6 +6975,12 @@
+                 "target": "windows_sys"
+               }
+             ],
++            "x86_64-unknown-freebsd": [
++              {
++                "id": "log 0.4.35",
++                "target": "log"
++              }
++            ],
+             "x86_64-unknown-linux-gnu": [
+               {
+                 "id": "log 0.4.35",
+@@ -8509,25 +8654,46 @@
+     },
+     "regex 1.13.2": {
+       "common_attrs": {
+-        "crate_features": [
+-          "default",
+-          "perf",
+-          "perf-backtrack",
+-          "perf-cache",
+-          "perf-dfa",
+-          "perf-inline",
+-          "perf-literal",
+-          "perf-onepass",
+-          "std",
+-          "unicode",
+-          "unicode-age",
+-          "unicode-bool",
+-          "unicode-case",
+-          "unicode-gencat",
+-          "unicode-perl",
+-          "unicode-script",
+-          "unicode-segment"
+-        ],
++        "crate_features": {
++          "common": [
++            "perf",
++            "perf-backtrack",
++            "perf-cache",
++            "perf-dfa",
++            "perf-inline",
++            "perf-literal",
++            "perf-onepass",
++            "std",
++            "unicode",
++            "unicode-age",
++            "unicode-bool",
++            "unicode-case",
++            "unicode-gencat",
++            "unicode-perl",
++            "unicode-script",
++            "unicode-segment"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "default"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "default"
++            ],
++            "x86_64-apple-darwin": [
++              "default"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "default"
++            ],
++            "x86_64-unknown-freebsd": [
++              "default"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "default"
++            ]
++          }
++        },
+         "deps": [
+           {
+             "id": "aho-corasick 1.1.5",
+@@ -8642,18 +8808,39 @@
+     },
+     "regex-syntax 0.8.12": {
+       "common_attrs": {
+-        "crate_features": [
+-          "default",
+-          "std",
+-          "unicode",
+-          "unicode-age",
+-          "unicode-bool",
+-          "unicode-case",
+-          "unicode-gencat",
+-          "unicode-perl",
+-          "unicode-script",
+-          "unicode-segment"
+-        ],
++        "crate_features": {
++          "common": [
++            "std",
++            "unicode",
++            "unicode-age",
++            "unicode-bool",
++            "unicode-case",
++            "unicode-gencat",
++            "unicode-perl",
++            "unicode-script",
++            "unicode-segment"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "default"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "default"
++            ],
++            "x86_64-apple-darwin": [
++              "default"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "default"
++            ],
++            "x86_64-unknown-freebsd": [
++              "default"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "default"
++            ]
++          }
++        },
+         "edition": "2021"
+       },
+       "library_target_name": "regex_syntax",
+@@ -9780,14 +9967,35 @@
+     "serde 1.0.229": {
+       "build_script_attrs": {},
+       "common_attrs": {
+-        "crate_features": [
+-          "alloc",
+-          "default",
+-          "derive",
+-          "rc",
+-          "serde_derive",
+-          "std"
+-        ],
++        "crate_features": {
++          "common": [
++            "default",
++            "derive",
++            "rc",
++            "serde_derive",
++            "std"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "alloc"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "alloc"
++            ],
++            "x86_64-apple-darwin": [
++              "alloc"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "alloc"
++            ],
++            "x86_64-unknown-freebsd": [
++              "alloc"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "alloc"
++            ]
++          }
++        },
+         "deps": [
+           {
+             "id": "serde_core 1.0.229",
+@@ -10291,11 +10499,32 @@
+     },
+     "simdutf8 0.1.5": {
+       "common_attrs": {
+-        "crate_features": [
+-          "aarch64_neon",
+-          "public_imp",
+-          "std"
+-        ],
++        "crate_features": {
++          "common": [
++            "aarch64_neon",
++            "public_imp"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "std"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "std"
++            ],
++            "x86_64-apple-darwin": [
++              "std"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "std"
++            ],
++            "x86_64-unknown-freebsd": [
++              "std"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "std"
++            ]
++          }
++        },
+         "edition": "2018"
+       },
+       "library_target_name": "simdutf8",
+@@ -11970,19 +12199,55 @@
+     },
+     "syn 2.0.119": {
+       "common_attrs": {
+-        "crate_features": [
+-          "clone-impls",
+-          "default",
+-          "derive",
+-          "extra-traits",
+-          "fold",
+-          "full",
+-          "parsing",
+-          "printing",
+-          "proc-macro",
+-          "visit",
+-          "visit-mut"
+-        ],
++        "crate_features": {
++          "common": [
++            "clone-impls",
++            "default",
++            "derive",
++            "full",
++            "parsing",
++            "printing",
++            "proc-macro"
++          ],
++          "selects": {
++            "aarch64-apple-darwin": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ],
++            "aarch64-unknown-linux-gnu": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ],
++            "x86_64-apple-darwin": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ],
++            "x86_64-pc-windows-msvc": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ],
++            "x86_64-unknown-freebsd": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ],
++            "x86_64-unknown-linux-gnu": [
++              "extra-traits",
++              "fold",
++              "visit",
++              "visit-mut"
++            ]
++          }
++        },
+         "deps": [
+           {
+             "id": "proc-macro2 1.0.107",
+@@ -12581,6 +12846,16 @@
+                 "target": "signal_hook_registry"
+               }
+             ],
++            "aarch64-unknown-freebsd": [
++              {
++                "id": "libc 0.2.191",
++                "target": "libc"
++              },
++              {
++                "id": "signal-hook-registry 1.4.8",
++                "target": "signal_hook_registry"
++              }
++            ],
+             "aarch64-unknown-linux-gnu": [
+               {
+                 "id": "libc 0.2.191",
+@@ -12607,6 +12882,16 @@
+                 "target": "windows_sys"
+               }
+             ],
++            "x86_64-unknown-freebsd": [
++              {
++                "id": "libc 0.2.191",
++                "target": "libc"
++              },
++              {
++                "id": "signal-hook-registry 1.4.8",
++                "target": "signal_hook_registry"
++              }
++            ],
+             "x86_64-unknown-linux-gnu": [
+               {
+                 "id": "libc 0.2.191",
+diff --git a/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch b/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
+new file mode 100644
+index 0000000..3371fa1
+--- /dev/null
++++ b/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
+@@ -0,0 +1,11 @@
++--- a/bazel/defs.bzl	2026-12-04 12:03:41.346782784 +0700
+++++ b/bazel/defs.bzl	2026-12-04 12:03:41.354786785 +0700
++@@ -371,7 +371,7 @@
++     # are resolved before select() can be resolved based on the command line. This could
++     # alternatively be done by defining build targets and the rules used to declare them twice
++     # (once for exec and for target).
++-    return "target"
+++    return "exec"
++ 
++ def _mksnapshot_transition_impl(settings, attr):
++     if settings["@v8//bazel/config:v8_target_cpu"] != "none":

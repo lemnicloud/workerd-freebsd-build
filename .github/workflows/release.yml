@@ -1,107 +1,106 @@
 name: Release
 
+# Cross-compiles workerd for FreeBSD amd64 on a plain Linux runner (no FreeBSD VM), see
+# docs/BUILD-CROSS.md. On `release: published` the tag (v<VERSION>) picks the upstream version and the
+# artifact is attached to the release; `workflow_dispatch` builds a version and keeps the artifact
+# on the run only.
+
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "workerd version, without the v (e.g. 1.20261202.1)"
+        required: true
+        default: "1.20261202.1"
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   freebsd-amd64:
     runs-on: ubuntu-latest
-    # 360 minutes is the maximum for a GitHub-hosted job. A full workerd + V8 build is not
-    # guaranteed to fit in it, see README.md ("Risk").
+    # The GitHub-hosted maximum. The build step stops earlier so the Bazel cache is still saved and
+    # a re-run continues where this one stopped.
     timeout-minutes: 360
+    env:
+      VERSION: ${{ github.event.release.tag_name || inputs.version }}
+      BAZEL_ROOT: /mnt/bazel
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build on FreeBSD
-        uses: vmactions/freebsd-vm@v1
+      # mathio/gha-cleanup (Runner Cleanup Action) v1.1.2, pinned by commit: removes the JVM, .NET,
+      # Swift, Haskell, Julia, Android SDK, Azure CLI, PowerShell and the hosted tool cache, the
+      # browsers (remove-browsers), and prunes Docker, about 30 GB on ubuntu-latest. None of it is used:
+      # the build is hermetic and Bazel bundles its own JDK.
+      - name: Free disk space
+        uses: mathio/gha-cleanup@aca3d43a05bf564f5fc69acb929a65b01797f22b # v1.1.2
         with:
-          release: "15.1"
-          arch: x86_64
-          # A standard public-repo runner has 4 vCPU and 16 GB RAM; leave ~2 GB for the host.
-          mem: 14336
-          cpu: 4
-          cache-after-prepare: true
-          prepare: |
-            set -eu
-            export ASSUME_ALWAYS_YES=yes
-            pkg install -y podman-suite
+          remove-browsers: true
+          verbose: true
 
-            mount -t fdescfs | grep -q 'on /dev/fd' || mount -t fdescfs fdesc /dev/fd
+      - name: Prepare
+        run: |
+          set -eu
+          sudo mkdir -p "${BAZEL_ROOT}" && sudo chown "$(id -u):$(id -g)" "${BAZEL_ROOT}"
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd file >/dev/null
+          df -h / /mnt
 
-            if [ -f /usr/local/etc/containers/storage.conf.sample ] && [ ! -f /usr/local/etc/containers/storage.conf ]; then
-              cp /usr/local/etc/containers/storage.conf.sample /usr/local/etc/containers/storage.conf
-            fi
+      - name: Restore Bazel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /mnt/bazel/disk
+            /mnt/bazel/repo
+          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-
+            bazel-freebsd-cross-${{ env.VERSION }}-
 
-            if zfs list zroot >/dev/null 2>&1; then
-              if ! zfs list zroot/containers >/dev/null 2>&1; then
-                zfs create -o mountpoint=/var/db/containers zroot/containers
-                zfs snapshot zroot/containers@empty
-              fi
-            else
-              sed -I .bak -e 's/driver = "zfs"/driver = "vfs"/' /usr/local/etc/containers/storage.conf
-            fi
+      - name: Build
+        timeout-minutes: 320
+        env:
+          WORK_DIR: /mnt/work
+          OUT_DIR: ${{ github.workspace }}/artifacts
+          BAZEL_STARTUP_ARGS: --output_user_root=/mnt/bazel/root
+          # A standard runner has 4 vCPU and 16 GB RAM (no swap).
+          BAZEL_ARGS: >-
+            --jobs=4
+            --disk_cache=/mnt/bazel/disk
+            --repository_cache=/mnt/bazel/repo
+            --show_progress_rate_limit=60
+            --curses=no
+        run: |
+          set -eu
+          sudo mkdir -p "${WORK_DIR}" && sudo chown "$(id -u):$(id -g)" "${WORK_DIR}"
+          tools/cross/build.sh "${VERSION}"
+          ls -l artifacts
 
-            iface=$(route -n get default | awk '/interface:/ { print $2; exit }')
-            test -n "${iface}"
-            {
-              echo "v4egress_if = \"${iface}\""
-              echo "v6egress_if = \"${iface}\""
-              echo "table <cni-nat>"
-              echo "nat on \$v4egress_if inet from <cni-nat> to any -> (\$v4egress_if)"
-              echo "nat on \$v6egress_if inet6 from <cni-nat> to !ff00::/8 -> (\$v6egress_if)"
-              echo 'rdr-anchor "cni-rdr/*"'
-              echo 'nat-anchor "cni-rdr/*"'
-              echo "set skip on lo"
-              echo "pass all"
-            } > /etc/pf.conf
-            grep -q 'fdescfs.*/dev/fd' /etc/fstab || printf '%s\n' 'fdescfs /dev/fd fdescfs rw 0 0' >> /etc/fstab
-            sysrc pf_enable=YES
-            grep -q '^net.inet.ip.forwarding=' /etc/sysctl.conf || printf '%s\n' 'net.inet.ip.forwarding=1' >> /etc/sysctl.conf
-            grep -q '^net.pf.filter_local=' /etc/sysctl.conf || printf '%s\n' 'net.pf.filter_local=1' >> /etc/sysctl.conf
-          run: |
-            set -eu
-            if [ "$(uname -m)" != "amd64" ]; then
-              echo "this workflow builds amd64 only" >&2
-              exit 1
-            fi
-            version="${GITHUB_REF_NAME#v}"
-            if [ -z "${version}" ]; then
-              echo "release tag is empty" >&2
-              exit 1
-            fi
-
-            df -h /
-            rm -rf out dist
-            mkdir -p out dist
-            podman build \
-              --target output \
-              --build-arg "VERSION=${version}" \
-              -o "type=local,dest=${PWD}/out" \
-              -f Containerfile \
-              .
-            test -f out/workerd
-            file out/workerd
-
-            name="workerd-v${version}-freebsd-amd64"
-            staging=$(mktemp -d)
-            mkdir "${staging}/${name}"
-            cp out/workerd "${staging}/${name}/workerd"
-            chmod 755 "${staging}/${name}/workerd"
-            tar -cf "${staging}/archive.tar" -C "${staging}" "${name}"
-            zstd -T0 -q -o "dist/${name}.tar.zst" "${staging}/archive.tar"
-            rm -rf "${staging}" out
-
-            hash=$(sha256 -q "dist/${name}.tar.zst")
-            printf '%s  %s\n' "${hash}" "${name}.tar.zst" > "dist/${name}.tar.zst.sha256"
-            echo "${hash}  ${name}.tar.zst"
+      - name: Save Bazel cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /mnt/bazel/disk
+            /mnt/bazel/repo
+          key: bazel-freebsd-cross-${{ env.VERSION }}-${{ hashFiles('patches/*.patch') }}-${{ github.run_id }}
 
       - name: Upload to release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh release upload "${GITHUB_REF_NAME}" dist/*.tar.zst dist/*.sha256 --clobber
+          gh release upload "${GITHUB_REF_NAME}" artifacts/*.tar.zst artifacts/*.sha256 --clobber
+
+      - name: Upload workflow artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: workerd-v${{ env.VERSION }}-freebsd-amd64
+          path: artifacts/*

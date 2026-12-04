@@ -1,5 +1,9 @@
 # Building workerd on FreeBSD (arm64 test build on `macbsd`)
 
+> **Secondary, manual path.** Releases are cross-compiled on Linux, see `docs/BUILD-CROSS.md`.
+> This native build is kept for arm64 trial builds and for checking the port on a real FreeBSD host.
+> It needs patches 0001-0004 (0005, the cross toolchain, is harmless here but unused).
+
 Target: `bazel build //src/workerd/server:workerd` natively on FreeBSD 15.x. This is the port of
 workerd v1.20261202.1 (branch `freebsd-rebase`). **Status: environment prepared, full build never run.**
 Expect compile errors from V8 15.9 / the Rust crates the first time; see "Open items" at the end.
@@ -143,8 +147,8 @@ From the Mac: `$W serve config.capnp --socket-addr=http=0.0.0.0:8787` then `curl
 
 Packaging for the runtime (what a `lemnicloud/workerd-freebsd-build` repo would produce):
 `workerd-v<VER>-freebsd-<arch>.tar.zst` + `.sha256`. The production host is amd64, so the shipping build
-needs `--config=freebsd-x64` on amd64 (`macintelbsd` is TCG-emulated, so very slow; or the GitHub Actions
-`vmactions/freebsd-vm` workflow the other runtimes use).
+is cross-compiled on Linux instead (`tools/cross/build.sh`, `docs/BUILD-CROSS.md`); `macintelbsd` is
+TCG-emulated and only useful to smoke-test the binary.
 
 ## Open items / unverified
 

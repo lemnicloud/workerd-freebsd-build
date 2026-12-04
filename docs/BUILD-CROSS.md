@@ -1,0 +1,74 @@
+# Cross-compiling workerd for FreeBSD amd64 on Linux
+
+Release builds run on Linux x86_64 and produce a FreeBSD 15.1 amd64 binary. No FreeBSD machine, VM or
+container is involved in the build.
+
+```sh
+tools/cross/build.sh 1.20261202.1
+# -> artifacts/workerd-v1.20261202.1-freebsd-amd64.tar.zst (+ .sha256)
+```
+
+## How it works
+
+Patch `0005` adds `--config=freebsd-cross` (`build/freebsd-cross.bazelrc`) on top of the native FreeBSD
+series (`0001`-`0004`):
+
+* **Exec platform stays upstream's Linux setup.** The Linux toolchain, hermetic LLVM 22 over a Debian
+  sysroot, plus hermetic node, Python, tar and Rust host tools, builds everything that runs during the
+  build. The native port's system-tool toolchains (`/usr/local/bin/node`, esbuild, python, uutils) are not
+  used.
+* **Target platform** `//build/toolchains/freebsd_cross:freebsd_x86_64` (`@platforms//os:freebsd`,
+  `cpu:x86_64`).
+* **C/C++ toolchain** `//build/toolchains/freebsd_cross:cc_toolchain`: wrapper scripts run upstream's
+  LLVM 22 clang with `--target=x86_64-unknown-freebsd15.1 --sysroot=<FreeBSD sysroot>`, link with lld,
+  and use FreeBSD's own libc++ and libcxxrt from the sysroot (dynamic, like the native build).
+* **Sysroot** `@freebsd_sysroot_x86_64`: Bazel downloads FreeBSD 15.1-RELEASE `base.txz`, pinned to the
+  sha256 in the release `MANIFEST` (`3768988b...c18f`), and keeps `lib`, `usr/lib` and `usr/include`.
+* **Rust**: `x86_64-unknown-freebsd` is an extra `rules_rust` target triple (std from
+  static.rust-lang.org). `deps/rust/cargo-bazel-lock.json` is repinned with the FreeBSD triples, so the
+  build needs no repin.
+* **V8 generator tools** (torque, mksnapshot, bytecode and regexp generators) normally build in the
+  *target* configuration, so they would be FreeBSD binaries the Linux host can't run. The V8 patch
+  `patches/v8/zzzz-0039-...` builds them in the exec configuration, and `freebsd-cross.bazelrc` mirrors
+  upstream's target-only V8 and ICU per-file options for exec. The cost is that V8 compiles twice, once
+  for Linux (tools) and once for FreeBSD (the binary).
+* V8 is built with `V8_TARGET_OS_LINUX` on FreeBSD (from the native V8 patch), because V8 has no
+  FreeBSD target-OS macro. The OS-specific code keys off `V8_OS_FREEBSD` (`__FreeBSD__`), and the
+  target build uses `platform-freebsd.cc`.
+
+## Resources
+
+* Disk: about 40 GB for the Bazel output base, repository cache and checkout.
+* RAM: 16 GB is enough with `--jobs=4`-`6` and `--local_resources=memory=HOST_RAM*.7` (the script sets the
+  latter). There is no swap on hosted runners, so don't raise `--jobs`.
+* Time: V8 is the long pole and compiles twice. Expect several hours on 4 vCPU. The workflow keeps a
+  Bazel disk cache in the Actions cache: if the first run hits the time limit, re-run it and it continues
+  from the cache. The Actions cache is limited to 10 GB per repository, so a full `-c opt` disk cache may
+  not fit. If it doesn't, use a larger runner or a self-hosted Linux runner.
+
+## Release workflow
+
+`.github/workflows/release.yml` runs on `ubuntu-latest`:
+
+1. frees disk space with `mathio/gha-cleanup` v1.1.2 (pinned by commit, `remove-browsers: true`) and puts Bazel on `/mnt`,
+2. restores the Bazel disk and repository cache,
+3. runs `tools/cross/build.sh "$VERSION"` (step limit 320 min),
+4. saves the cache, even when the build failed or timed out,
+5. on `release: published` uploads `workerd-v<VERSION>-freebsd-amd64.tar.zst` and `.sha256` to the
+   release. On `workflow_dispatch` it keeps them as a workflow artifact.
+
+## Checking the binary
+
+`build.sh` fails unless `file` reports `ELF 64-bit ... x86-64 ... FreeBSD`. On a FreeBSD 15 amd64 host:
+
+```sh
+tar -xf workerd-v1.20261202.1-freebsd-amd64.tar.zst
+./workerd-v1.20261202.1-freebsd-amd64/workerd --version
+```
+
+The binary links FreeBSD base's `libc++.so.1`, `libcxxrt.so.1`, `libthr`, `libm` and `libexecinfo`.
+Nothing from packages is needed at run time.
+
+## Status
+
+See `README.md` ("Status").

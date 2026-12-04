@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Cross-compile workerd for FreeBSD 15.1 amd64 on Linux x86_64 and package the release artifact.
+#
+#   tools/cross/build.sh [VERSION]          (default: 1.20261202.1)
+#
+# Steps: fetch the upstream tag, apply patches/*.patch, run
+# `bazelisk build --config=freebsd-cross -c opt //src/workerd/server:workerd`, check the binary is a
+# FreeBSD ELF and write artifacts/workerd-v<VERSION>-freebsd-amd64.tar.zst and .tar.zst.sha256.
+# The FreeBSD sysroot (15.1-RELEASE base.txz, sha256-pinned) and the LLVM toolchain are fetched by Bazel.
+#
+# Environment:
+#   WORK_DIR    checkout location            (default: <repo>/work)
+#   OUT_DIR     artifact directory           (default: <repo>/artifacts)
+#   BAZEL_ARGS  extra bazel build options    (e.g. "--jobs=4 --disk_cache=/mnt/bazel-disk")
+#   BAZEL_STARTUP_ARGS  bazel startup options (e.g. "--output_user_root=/mnt/bazel")
+# Needs: git, curl, file, zstd, sha256sum, tar. Bazelisk is downloaded if it is not on PATH.
+set -euo pipefail
+
+VERSION="${1:-${VERSION:-1.20261202.1}}"
+VERSION="${VERSION#v}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WORK_DIR="${WORK_DIR:-${ROOT}/work}"
+OUT_DIR="${OUT_DIR:-${ROOT}/artifacts}"
+SRC="${WORK_DIR}/workerd"
+NAME="workerd-v${VERSION}-freebsd-amd64"
+
+BAZELISK_VERSION="v1.31.0"
+BAZELISK_SHA256="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
+
+log() { printf '==> %s\n' "$*" >&2; }
+
+if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
+  echo "tools/cross/build.sh runs on Linux x86_64 only (the cross toolchain uses Linux x86_64 LLVM)" >&2
+  exit 1
+fi
+
+mkdir -p "${WORK_DIR}" "${OUT_DIR}"
+
+if command -v bazelisk >/dev/null 2>&1; then
+  BAZELISK="$(command -v bazelisk)"
+else
+  BAZELISK="${WORK_DIR}/bazelisk"
+  if [ ! -x "${BAZELISK}" ]; then
+    log "downloading bazelisk ${BAZELISK_VERSION}"
+    curl -fsSL -o "${BAZELISK}.tmp" \
+      "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64"
+    echo "${BAZELISK_SHA256}  ${BAZELISK}.tmp" | sha256sum -c - >/dev/null
+    chmod +x "${BAZELISK}.tmp" && mv "${BAZELISK}.tmp" "${BAZELISK}"
+  fi
+fi
+
+log "fetching cloudflare/workerd v${VERSION}"
+if [ -d "${SRC}/.git" ]; then
+  git -C "${SRC}" fetch -q --depth 1 origin "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+  git -C "${SRC}" -c advice.detachedHead=false checkout -q -f "v${VERSION}"
+  git -C "${SRC}" clean -q -fdx -e '/bazel-*'
+else
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "v${VERSION}" https://github.com/cloudflare/workerd.git "${SRC}"
+fi
+
+log "applying patches"
+for patch in "${ROOT}"/patches/*.patch; do
+  log "  $(basename "${patch}")"
+  git -C "${SRC}" apply --whitespace=nowarn "${patch}"
+done
+
+log "building (this takes hours on a small machine)"
+cd "${SRC}"
+# shellcheck disable=SC2086
+"${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} build \
+  --config=freebsd-cross -c opt \
+  --local_resources=memory=HOST_RAM*.7 \
+  ${BAZEL_ARGS:-} \
+  //src/workerd/server:workerd
+
+# shellcheck disable=SC2086
+BIN="$("${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} cquery --config=freebsd-cross -c opt --output=files //src/workerd/server:workerd 2>/dev/null | head -n1)"
+BIN="${SRC}/${BIN}"
+test -f "${BIN}"
+desc="$(file -b "${BIN}")"
+echo "${desc}"
+case "${desc}" in
+  *ELF\ 64-bit*x86-64*FreeBSD*) ;;
+  *) echo "unexpected binary type: ${desc}" >&2; exit 1 ;;
+esac
+
+log "packaging ${NAME}.tar.zst"
+staging="$(mktemp -d)"
+trap 'rm -rf "${staging}"' EXIT
+mkdir "${staging}/${NAME}"
+cp "${BIN}" "${staging}/${NAME}/workerd"
+chmod 755 "${staging}/${NAME}/workerd"
+tar -cf "${staging}/archive.tar" -C "${staging}" "${NAME}"
+rm -f "${OUT_DIR}/${NAME}.tar.zst"
+zstd -T0 -19 -q -o "${OUT_DIR}/${NAME}.tar.zst" "${staging}/archive.tar"
+(cd "${OUT_DIR}" && sha256sum "${NAME}.tar.zst" > "${NAME}.tar.zst.sha256")
+cat "${OUT_DIR}/${NAME}.tar.zst.sha256"
