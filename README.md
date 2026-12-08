@@ -1,6 +1,6 @@
 # workerd-freebsd-build
 
-FreeBSD amd64 build of Cloudflare's [workerd](https://github.com/cloudflare/workerd) for the Angelbase
+FreeBSD amd64 build of Cloudflare's [workerd](https://github.com/cloudflare/workerd) for the angelbase
 `workerd` runtime. workerd has no FreeBSD support upstream, so this repo carries the port as a patch
 series for the upstream release tag, and **cross-compiles it on Linux**: the release workflow runs on a
 plain `ubuntu-24.04` runner, with no FreeBSD VM or container.
@@ -49,7 +49,7 @@ workerd-v<VERSION>-freebsd-amd64.tar.zst
 workerd-v<VERSION>-freebsd-amd64.tar.zst.sha256
 ```
 
-The tarball contains `workerd-v<VERSION>-freebsd-amd64/workerd`. The Angelbase runtime
+The tarball contains `workerd-v<VERSION>-freebsd-amd64/workerd`. The angelbase runtime
 (`catalog/workerd/setup/000.sh`) downloads it, checks the sha256 and installs it to `/usr/local/bin`.
 To try a build without a release, run the workflow by hand (`workflow_dispatch`) with a version; the
 artifact is kept on the run.
