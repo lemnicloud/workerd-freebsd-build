@@ -184,7 +184,12 @@ index 0000000..0a366af
 +    cxx_builtin_include_directories = [
 +        "%workspace%/" + SYSROOT + "/usr/include",
 +        "%workspace%/" + SYSROOT + "/usr/include/c++/v1",
-+        "%workspace%/" + LLVM + "/lib/clang/22/include",
++        "%workspace%/" + LLVM + "/include/c++/v1",
++        # LLVM 23 installs libc++'s __config_site per target, and the driver only looks in the
++        # target triple's directory. Cross-compiling, that is x86_64-unknown-freebsd15.1, which the
++        # Linux distribution does not have, so point at the Linux one explicitly.
++        "%workspace%/" + LLVM + "/include/x86_64-unknown-linux-gnu/c++/v1",
++        "%workspace%/" + LLVM + "/lib/clang/23/include",
 +    ],
 +    host_system_name = "x86_64-unknown-linux-gnu",
 +    target_libc = "freebsd",
@@ -210,7 +215,11 @@ index 0000000..0a366af
 +        "-fcolor-diagnostics",
 +        "-fno-omit-frame-pointer",
 +    ],
-+    cxx_flags = ["-stdlib=libc++"],
++    cxx_flags = [
++        "-stdlib=libc++",
++        "-isystem",
++        LLVM + "/include/x86_64-unknown-linux-gnu/c++/v1",
++    ],
 +    dbg_compile_flags = ["-g"],
 +    opt_compile_flags = [
 +        "-g0",
