@@ -100,15 +100,13 @@ diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
 index c54fcdb..97c0ef1 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
-@@ -36,7 +36,7 @@ rust.toolchain(
+@@ -69,5 +69,5 @@ rust.toolchain(
          "aarch64-unknown-freebsd": ["-Ctarget-feature=+crc"],
          # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
      },
 -    extra_target_triples = RUST_TARGET_TRIPLES,
 +    extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
      rustfmt_version = RUST_NIGHTLY_VERSION,
-     versions = [
-         RUST_STABLE_VERSION,
 diff --git a/build/freebsd-cross.bazelrc b/build/freebsd-cross.bazelrc
 new file mode 100644
 index 0000000..1602065
