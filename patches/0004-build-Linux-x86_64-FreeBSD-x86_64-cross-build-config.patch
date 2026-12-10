@@ -140,7 +140,7 @@ new file mode 100644
 index 0000000..0a366af
 --- /dev/null
 +++ b/build/toolchains/freebsd_cross/BUILD.bazel
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,140 @@
 +load("@rules_cc//cc:defs.bzl", "cc_toolchain")
 +load("@rules_cc//cc/private/toolchain:unix_cc_toolchain_config.bzl", "cc_toolchain_config")
 +
