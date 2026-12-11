@@ -13,15 +13,18 @@ tools/cross/build.sh 1.20261202.1
 Patch `0004` adds `--config=freebsd-cross` (`build/freebsd-cross.bazelrc`) on top of the native FreeBSD
 series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 
-* **Exec platform stays upstream's Linux setup.** The Linux toolchain, hermetic LLVM 22 over a Debian
+* **Exec platform stays upstream's Linux setup.** The Linux toolchain, hermetic LLVM 23 over a Debian
   sysroot, plus hermetic node, Python, tar and Rust host tools, builds everything that runs during the
   build. The native port's system-tool toolchains (`/usr/local/bin/node`, esbuild, python, uutils) are not
   used.
 * **Target platform** `//build/toolchains/freebsd_cross:freebsd_x86_64` (`@platforms//os:freebsd`,
   `cpu:x86_64`).
 * **C/C++ toolchain** `//build/toolchains/freebsd_cross:cc_toolchain`: wrapper scripts run upstream's
-  LLVM 22 clang with `--target=x86_64-unknown-freebsd15.1 --sysroot=<FreeBSD sysroot>`, link with lld,
-  and use FreeBSD's own libc++ and libcxxrt from the sysroot (dynamic, like the native build).
+  LLVM 23 clang with `--target=x86_64-unknown-freebsd15.1 --sysroot=<FreeBSD sysroot>`, link with lld,
+  and use FreeBSD's own libc++ and libcxxrt from the sysroot (dynamic, like the native build). C++
+  compiles use the sysroot's libc++ headers, not the toolchain's: LLVM 23's libc++ headers (LLVM 19 in
+  FreeBSD 15.1) assume a matching libc++ 23 dylib and reference symbols base's `libc++.so.1` does not
+  export, so `cxx_flags` passes `-nostdinc++` plus an explicit `-isystem <sysroot>/usr/include/c++/v1`.
 * **Sysroot** `@freebsd_sysroot_x86_64`: Bazel downloads FreeBSD 15.1-RELEASE `base.txz`, pinned to the
   sha256 in the release `MANIFEST` (`3768988b...c18f`), and keeps `lib`, `usr/lib` and `usr/include`.
 * **Rust**: `x86_64-unknown-freebsd` is an extra `rules_rust` target triple (std from

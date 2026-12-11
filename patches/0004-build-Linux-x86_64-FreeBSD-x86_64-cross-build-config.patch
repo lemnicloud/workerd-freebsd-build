@@ -5,8 +5,9 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  (--config=freebsd-cross)
 
 * //build/toolchains/freebsd_cross: platform freebsd_x86_64 and a C++ toolchain that runs upstream's
-  hermetic Linux LLVM 22 with --target=x86_64-unknown-freebsd15.1 over a FreeBSD 15.1 base.txz sysroot
-  (@freebsd_sysroot_x86_64, sha256-pinned), lld, base libc++/libcxxrt
+  hermetic Linux LLVM 23 with --target=x86_64-unknown-freebsd15.1 over a FreeBSD 15.1 base.txz sysroot
+  (@freebsd_sysroot_x86_64, sha256-pinned), lld, and the sysroot's own libc++/libcxxrt headers and
+  libraries (LLVM 23's libc++ headers assume a libc++ 23 dylib, which FreeBSD 15.1 does not have)
 * node runtime toolchain for target=freebsd: build-time JS tools run on the Linux exec host
 * rules_rust: x86_64-unknown-freebsd as an extra target triple; crate_universe lockfile repinned with
   the FreeBSD triples
@@ -114,7 +115,7 @@ index 0000000..1602065
 +++ b/build/freebsd-cross.bazelrc
 @@ -0,0 +1,22 @@
 +# Linux x86_64 -> FreeBSD x86_64 cross build (spike). Host/exec stays upstream's hermetic Linux setup
-+# (LLVM 22 + Debian sysroot, hermetic node/python/tar), only the target side is FreeBSD.
++# (LLVM 23 + Debian sysroot, hermetic node/python/tar), only the target side is FreeBSD.
 +common:freebsd-cross --lockfile_mode=update
 +build:freebsd-cross --platforms=//build/toolchains/freebsd_cross:freebsd_x86_64
 +build:freebsd-cross --extra_toolchains=//build/toolchains/freebsd_cross:cc_toolchain,//build/toolchains/freebsd_cross:node_runtime_toolchain
@@ -137,10 +138,10 @@ index 0000000..1602065
 +build:freebsd-cross --host_per_file_copt=external/.*v8/src/torque@-fexceptions
 diff --git a/build/toolchains/freebsd_cross/BUILD.bazel b/build/toolchains/freebsd_cross/BUILD.bazel
 new file mode 100644
-index 0000000..0a366af
+index 0000000..f57bd6f
 --- /dev/null
 +++ b/build/toolchains/freebsd_cross/BUILD.bazel
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,145 @@
 +load("@rules_cc//cc:defs.bzl", "cc_toolchain")
 +load("@rules_cc//cc/private/toolchain:unix_cc_toolchain_config.bzl", "cc_toolchain_config")
 +
@@ -183,12 +184,10 @@ index 0000000..0a366af
 +    cpu = "freebsd",
 +    cxx_builtin_include_directories = [
 +        "%workspace%/" + SYSROOT + "/usr/include",
++        # The sysroot's own libc++ (FreeBSD 15.1 ships LLVM 19). The toolchain's LLVM 23 libc++ headers
++        # are deliberately not on the include path: they assume a matching libc++ 23 dylib (see the
++        # cxx_flags comment), and the library this build links is the sysroot's.
 +        "%workspace%/" + SYSROOT + "/usr/include/c++/v1",
-+        "%workspace%/" + LLVM + "/include/c++/v1",
-+        # LLVM 23 installs libc++'s __config_site per target, and the driver only looks in the
-+        # target triple's directory. Cross-compiling, that is x86_64-unknown-freebsd15.1, which the
-+        # Linux distribution does not have, so point at the Linux one explicitly.
-+        "%workspace%/" + LLVM + "/include/x86_64-unknown-linux-gnu/c++/v1",
 +        "%workspace%/" + LLVM + "/lib/clang/23/include",
 +    ],
 +    host_system_name = "x86_64-unknown-linux-gnu",
@@ -217,8 +216,15 @@ index 0000000..0a366af
 +    ],
 +    cxx_flags = [
 +        "-stdlib=libc++",
++        # Compile against the sysroot's libc++ headers, the ones matching the libc++ that gets linked
++        # (base.txz's /usr/lib/libc++.so.1). LLVM 23's libc++ headers assume a libc++ 23 dylib: they
++        # emit calls to std::__hash_memory (added in libc++ 21) and use a key function for
++        # std::__bad_variant_access_with_msg (added in libc++ 23), neither of which FreeBSD 15.1's
++        # libc++ 19 exports, so the link fails on undefined symbols. -nostdinc++ drops the toolchain's
++        # C++ headers, and the -isystem puts the sysroot's in their place.
++        "-nostdinc++",
 +        "-isystem",
-+        LLVM + "/include/x86_64-unknown-linux-gnu/c++/v1",
++        SYSROOT + "/usr/include/c++/v1",
 +    ],
 +    dbg_compile_flags = ["-g"],
 +    opt_compile_flags = [
