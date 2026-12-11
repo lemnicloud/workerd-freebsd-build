@@ -1,4 +1,4 @@
-# Building workerd on FreeBSD (arm64 test build on `macbsd`)
+# Building workerd on FreeBSD (arm64 test build in a VM)
 
 > **Secondary, manual path.** Releases are cross-compiled on Linux, see `docs/BUILD-CROSS.md`.
 > This native build is kept for arm64 trial builds and for checking the port on a real FreeBSD host.
@@ -7,16 +7,16 @@
 > only `patches/*.patch`, so the cross build keeps upstream's `.bazelrc` unchanged.
 
 Target: `bazel build //src/workerd/server:workerd` natively on FreeBSD 15.x. This is the port of
-workerd v1.20261202.1 (branch `freebsd-rebase`). **Status: environment prepared, full build never run.**
+workerd v1.20261202.1. **Status: environment prepared, full build never run.**
 Expect compile errors from V8 15.9 / the Rust crates the first time; see "Open items" at the end.
 
-The VM is `macbsd` (`ssh root@192.168.64.11`), a UTM/QEMU arm64 guest on the Mac with hvf
-(native speed). The source is in `/root/workerd`. The production runner host is amd64, so an arm64
-binary is only a porting/trial build.
+The examples use a FreeBSD VM written as `<freebsd-vm>` (reachable at `<vm-address>`), a UTM/QEMU arm64
+guest on an Apple Silicon Mac with hvf (native speed). The source is in `/root/workerd`. The production
+host is amd64, so an arm64 binary is only a porting/trial build.
 
 ## 0. Resources: resize the VM first
 
-`macbsd` shipped as 2 GB RAM, 2 cores, 20 GB disk (ZFS pool ~8 GB free). That is not enough: V8
+`<freebsd-vm>` started as 2 GB RAM, 2 cores, 20 GB disk (ZFS pool ~8 GB free). That is not enough: V8
 compile jobs use 1.5-2.5 GB each and a `-c opt` build tree plus external deps is 30-40 GB.
 
 | | now | needed |
@@ -25,21 +25,21 @@ compile jobs use 1.5-2.5 GB each and a `-c opt` build tree plus external deps is
 | CPU | 2 | **6** |
 | Disk | 20 GB | **80 GB** (60 GB minimum) |
 
-The Mac has 16 GB RAM, so shut down `macintelbsd` (6 GB) while building.
+If the host has 16 GB RAM, shut down any other VMs while building.
 
-On the Mac:
+On the host:
 
 ```sh
 # 1. stop the guest
-ssh root@192.168.64.11 'shutdown -p now'
+ssh root@<vm-address> 'shutdown -p now'
 
-# 2. grow the disk image (sparse qcow2; the Mac drive has >200 GB free)
-cd "/Volumes/ANGELDRIVE/UTM/FreeBSD.utm/Data"
-qemu-img resize 184FA0AE-7C3D-4ACE-8975-8E98EFB63B9A.qcow2 80G
+# 2. grow the disk image (sparse qcow2; make sure the host has the space)
+cd "<UTM VM directory>/Data"
+qemu-img resize <disk-image>.qcow2 80G
 
-# 3. RAM and CPUs: UTM -> select "FreeBSD" -> Edit -> System:
+# 3. RAM and CPUs: UTM -> select the VM -> Edit -> System:
 #      Memory = 12288 MB, CPU Cores = 6      (then Save)
-#    Without the GUI: quit UTM, then edit "/Volumes/ANGELDRIVE/UTM/FreeBSD.utm/config.plist":
+#    Without the GUI: quit UTM, then edit "<UTM VM directory>/config.plist":
 #      <key>MemorySize</key> <integer>12288</integer>
 #      <key>CPUCount</key>   <integer>6</integer>
 # 4. start the VM in UTM
@@ -48,7 +48,7 @@ qemu-img resize 184FA0AE-7C3D-4ACE-8975-8E98EFB63B9A.qcow2 80G
 After boot, in the guest (the ZFS partition is the last one, so it grows in place):
 
 ```sh
-ssh root@192.168.64.11
+ssh root@<vm-address>
 gpart recover vtbd0
 gpart resize -i 3 vtbd0
 zpool online -e zroot vtbd0p3
@@ -56,7 +56,7 @@ zpool list zroot            # SIZE should now be ~75 GB
 sysctl hw.physmem hw.ncpu
 ```
 
-## 1. Environment (already done on macbsd)
+## 1. Environment
 
 Installed with `pkg`: `bazel9 git bash node22 npm-node22 esbuild go-yq python313 openjdk21 zstd rust tmux`
 (+ dependencies). Plus two things built by hand:
@@ -74,7 +74,7 @@ On a fresh VM: `sh tools/freebsd/setup.sh` checks every tool and writes `build/f
 ## 2. Build
 
 ```sh
-ssh root@192.168.64.11
+ssh root@<vm-address>
 cd /root/workerd
 sh tools/freebsd/setup.sh               # regenerates build/freebsd-local.bazelrc, prints the ready line
 tmux new -s wbuild                      # survives ssh drops; reattach: tmux attach -t wbuild
@@ -109,8 +109,8 @@ cd /root/workerd && nohup bazel build --config=freebsd-arm64 -c opt --jobs=6 \
 ```
 
 Expect it to be slow: V8 + ICU + the Rust crates is roughly 1.5-3 h on 6 arm64 cores. The first run also
-downloads V8, npm packages, crates and other external repos; the Mac's internet measured only
-0.1-0.4 MB/s on 2026-12-04, so fetching may be the slowest part.
+downloads V8, npm packages, crates and other external repos; a slow connection (0.1-0.4 MB/s was
+measured on 2026-12-04) makes fetching the slowest part.
 
 ### Check progress
 
@@ -145,12 +145,12 @@ $W serve config.capnp --verbose &
 sleep 2; fetch -qo - http://127.0.0.1:8080/; kill %1
 ```
 
-From the Mac: `$W serve config.capnp --socket-addr=http=0.0.0.0:8787` then `curl http://192.168.64.11:8787/`.
+From the host: `$W serve config.capnp --socket-addr=http=0.0.0.0:8787` then `curl http://<vm-address>:8787/`.
 
-Packaging for the runtime (what a `lemnicloud/workerd-freebsd-build` repo would produce):
+Packaging for the runtime (what this repository's release workflow produces for amd64):
 `workerd-v<VER>-freebsd-<arch>.tar.zst` + `.sha256`. The production host is amd64, so the shipping build
-is cross-compiled on Linux instead (`tools/cross/build.sh`, `docs/BUILD-CROSS.md`); `macintelbsd` is
-TCG-emulated and only useful to smoke-test the binary.
+is cross-compiled on Linux instead (`tools/cross/build.sh`, `docs/BUILD-CROSS.md`). An amd64 guest
+emulated with TCG on an arm64 host is only useful to smoke-test the binary.
 
 ## Open items / unverified
 
@@ -176,6 +176,6 @@ Everything below was checked by reading and `patch --dry-run` only; no Bazel bui
 * Observed on the 2 GB VM: the first `bazel` command takes ~2.5 min just to start the server, and module
   resolution (registry downloads) is slow on this network. This is why the VM needs the resize in section 0
   before any real build.
-* Verified on macbsd: all packages install; `cargo-bazel` builds; the aarch64 Rust tarballs are produced;
+* Verified on the arm64 VM: all packages install; `cargo-bazel` builds; the aarch64 Rust tarballs are produced;
   `setup.sh` passes and writes `build/freebsd-local.bazelrc`; `--config=freebsd-arm64` is accepted by
   `bazel fetch`. Not verified: a completed module resolution, the lockfile repin, any compile.
