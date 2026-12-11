@@ -5,7 +5,8 @@
 #
 # Steps: fetch the upstream tag, apply patches/*.patch, run
 # `bazelisk build --config=freebsd-cross -c opt //src/workerd/server:workerd`, check the binary is a
-# FreeBSD ELF and write artifacts/workerd-v<VERSION>-freebsd-amd64.tar.zst and .tar.zst.sha256.
+# FreeBSD ELF and write artifacts/workerd-v<VERSION>-freebsd-amd64.tar.zst and .tar.zst.sha256. The
+# archive holds the binary and upstream's LICENSE (and NOTICE, when the tag has one).
 # The FreeBSD sysroot (15.1-RELEASE base.txz, sha256-pinned) and the LLVM toolchain are fetched by Bazel.
 #
 # Environment:
@@ -98,6 +99,10 @@ trap 'rm -rf "${staging}"' EXIT
 mkdir "${staging}/${NAME}"
 cp "${BIN}" "${staging}/${NAME}/workerd"
 chmod 755 "${staging}/${NAME}/workerd"
+install -m 644 "${SRC}/LICENSE" "${staging}/${NAME}/LICENSE"
+if [ -f "${SRC}/NOTICE" ]; then
+  install -m 644 "${SRC}/NOTICE" "${staging}/${NAME}/NOTICE"
+fi
 tar -cf "${staging}/archive.tar" -C "${staging}" "${NAME}"
 rm -f "${OUT_DIR}/${NAME}.tar.zst"
 zstd -T0 -19 -q -o "${OUT_DIR}/${NAME}.tar.zst" "${staging}/archive.tar"
