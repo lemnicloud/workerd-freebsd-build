@@ -3,7 +3,7 @@
 #
 #   tools/cross/build.sh [VERSION]          (default: 1.20261202.1)
 #
-# Steps: fetch the upstream tag, apply patches/*.patch, run
+# Steps: fetch the upstream tag, apply patches/*.patch, repin the crate lockfile, run
 # `bazelisk build --config=freebsd-cross -c opt //src/workerd/server:workerd`, check the binary is a
 # FreeBSD ELF and write artifacts/workerd-v<VERSION>-freebsd-amd64.tar.zst and .tar.zst.sha256. The
 # archive holds the binary and upstream's LICENSE (and NOTICE, when the tag has one).
@@ -13,6 +13,7 @@
 #   WORK_DIR    checkout location            (default: <repo>/work)
 #   OUT_DIR     artifact directory           (default: <repo>/artifacts)
 #   BAZEL_ARGS  extra bazel build options    (e.g. "--jobs=4 --disk_cache=/mnt/bazel-disk")
+#   BAZEL_FETCH_ARGS  extra bazel fetch options, for the lockfile repin (e.g. "--repository_cache=/mnt/bazel-repo")
 #   BAZEL_STARTUP_ARGS  bazel startup options (e.g. "--output_user_root=/mnt/bazel")
 # Needs: git, curl, file, zstd, sha256sum, tar. Bazelisk is downloaded if it is not on PATH.
 set -euo pipefail
@@ -73,8 +74,29 @@ unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROO
 # shellcheck disable=SC2086
 (cd "${SRC}" && "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} shutdown) || true
 
-log "building (this takes hours on a small machine)"
 cd "${SRC}"
+
+# Patch 0002 adds the FreeBSD triples to crate_universe's supported_platform_triples, which invalidates
+# upstream's deps/rust/cargo-bazel-lock.json. The lockfile is regenerated here, not carried in a patch:
+# it changes whenever upstream changes a Rust dependency, and a patched copy would stop applying. The
+# repin only updates the workspace crates, so crate versions stay those of upstream's Cargo.lock.
+log "repinning deps/rust/cargo-bazel-lock.json for the FreeBSD triples"
+# shellcheck disable=SC2086
+"${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} fetch \
+  --config=freebsd-cross \
+  ${BAZEL_FETCH_ARGS:-} \
+  --repo_env=CARGO_BAZEL_REPIN=1 \
+  --repo=@crates_vendor
+if ! git diff --quiet -- deps/rust/Cargo.lock; then
+  echo "the repin changed deps/rust/Cargo.lock; crate versions would differ from upstream's" >&2
+  git diff --stat -- deps/rust/Cargo.lock >&2
+  exit 1
+fi
+git diff --quiet -- deps/rust/cargo-bazel-lock.json \
+  && log "  lockfile unchanged" \
+  || log "  lockfile updated ($(git diff --shortstat -- deps/rust/cargo-bazel-lock.json))"
+
+log "building (this takes hours on a small machine)"
 # shellcheck disable=SC2086
 "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} build \
   --config=freebsd-cross -c opt \

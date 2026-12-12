@@ -75,6 +75,9 @@ jobs:
             --repository_cache=/mnt/bazel/repo
             --show_progress_rate_limit=60
             --curses=no
+          # For the crate lockfile repin (`bazel fetch`) before the build.
+          BAZEL_FETCH_ARGS: >-
+            --repository_cache=/mnt/bazel/repo
         run: |
           set -eu
           sudo mkdir -p "${WORK_DIR}" && sudo chown "$(id -u):$(id -g)" "${WORK_DIR}"

@@ -28,8 +28,10 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 * **Sysroot** `@freebsd_sysroot_x86_64`: Bazel downloads FreeBSD 15.1-RELEASE `base.txz`, pinned to the
   sha256 in the release `MANIFEST` (`3768988b...c18f`), and keeps `lib`, `usr/lib` and `usr/include`.
 * **Rust**: `x86_64-unknown-freebsd` is an extra `rules_rust` target triple (std from
-  static.rust-lang.org). `deps/rust/cargo-bazel-lock.json` is repinned with the FreeBSD triples, so the
-  build needs no repin.
+  static.rust-lang.org). `tools/cross/build.sh` repins `deps/rust/cargo-bazel-lock.json` for the FreeBSD
+  triples after applying the patches (`bazel fetch --repo_env=CARGO_BAZEL_REPIN=1 --repo=@crates_vendor`).
+  The lockfile is not carried in a patch, because it changes with every upstream crate update; the repin
+  keeps upstream's `Cargo.lock` versions, and the script fails if it would change them.
 * **V8 generator tools** (torque, mksnapshot, bytecode and regexp generators) normally build in the
   *target* configuration, so they would be FreeBSD binaries the Linux host can't run. The V8 patch
   `patches/v8/zzzz-0039-...` builds them in the exec configuration, and `freebsd-cross.bazelrc` mirrors
