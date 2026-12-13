@@ -4,8 +4,8 @@ Release builds run on Linux x86_64 and produce a FreeBSD 15.1 amd64 binary. No F
 container is involved in the build.
 
 ```sh
-tools/cross/build.sh 1.20261202.1
-# -> artifacts/workerd-v1.20261202.1-freebsd-amd64.tar.zst (+ .sha256)
+tools/cross/build.sh 1.20261211.1
+# -> artifacts/workerd-v1.20261211.1-freebsd-amd64.tar.zst (+ .sha256)
 ```
 
 ## How it works
@@ -67,6 +67,15 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
   trimmed entry is only a cache miss on the next run. If a full `-c opt` cache is much larger than that,
   re-runs make less progress each time: use a larger runner or a self-hosted Linux runner.
 
+## Checking a new upstream release
+
+The daily upstream workflow checks the latest stable tag. To check a specific tag manually, run
+`gh workflow run upstream.yml -f version=1.20261211.1`. To reproduce it on Linux x86_64, run
+`tools/cross/build.sh --check 1.20261211.1`. This runs the regular preparation and lockfile checks
+and asks Bazel to analyze the release target with `--nobuild`. It skips compilation and packaging.
+A failure in `tools/apply-patches.sh` identifies a workerd patch. A failure fetching a Bazel
+repository can identify a nested patch, such as the V8 patches inside 0002 and 0004.
+
 ## Release workflow
 
 `.github/workflows/release.yml` runs on `ubuntu-24.04` (upstream's LLVM linker needs `libxml2.so.2`, which Ubuntu 26.04 lacks):
@@ -75,16 +84,17 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 2. restores the Bazel disk cache,
 3. runs `tools/cross/build.sh "$VERSION"` (step limit 320 min),
 4. stops Bazel, trims the disk cache to 9 GB and saves it, even when the build failed or timed out,
-5. on `release: published` uploads `workerd-v<VERSION>-freebsd-amd64.tar.zst` and `.sha256` to the
-   release. On `workflow_dispatch` it keeps them as a workflow artifact.
+5. saves the archive and checksum as a workflow artifact. A separate job verifies the checksum
+   and uploads to an already published release, or creates a new release for a manual run with
+   `publish=true` on the default branch. Manual runs default to artifact only.
 
 ## Checking the binary
 
 `build.sh` fails unless `file` reports `ELF 64-bit ... x86-64 ... FreeBSD`. On a FreeBSD 15 amd64 host:
 
 ```sh
-tar -xf workerd-v1.20261202.1-freebsd-amd64.tar.zst
-./workerd-v1.20261202.1-freebsd-amd64/workerd --version
+tar -xf workerd-v1.20261211.1-freebsd-amd64.tar.zst
+./workerd-v1.20261211.1-freebsd-amd64/workerd --version
 ```
 
 The binary links FreeBSD base's `libc++.so.1`, `libcxxrt.so.1`, `libthr`, `libm` and `libexecinfo`.

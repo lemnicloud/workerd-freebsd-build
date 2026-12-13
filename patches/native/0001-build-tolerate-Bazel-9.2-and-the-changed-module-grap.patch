@@ -27,22 +27,17 @@ index 3cb7080..9f6e955 100644
  # Expose mnemonic for header parsing
  common --incompatible_use_cpp_compile_header_mnemonic
 diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
-index 97c0ef1..b477df3 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
-@@ -38,6 +38,12 @@ rust.toolchain(
-     },
+@@ -72,2 +72,8 @@ rust.toolchain(
      extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
-     rustfmt_version = RUST_NIGHTLY_VERSION,
 +    # Native FreeBSD builds: local tarballs first (aarch64 FreeBSD has no upstream host tools, see
 +    # tools/freebsd/make-rust-dist.sh), then upstream.
 +    urls = [
 +        "file:///root/rust-dist/{}.tar.xz",
 +        "https://static.rust-lang.org/dist/{}.tar.xz",
 +    ],
-     versions = [
-         RUST_STABLE_VERSION,
-         RUST_NIGHTLY_VERSION,
+     rustfmt_version = RUST_NIGHTLY_VERSION,
 diff --git a/build/freebsd.bazelrc b/build/freebsd.bazelrc
 index d6eb68e..821ec8c 100644
 --- a/build/freebsd.bazelrc

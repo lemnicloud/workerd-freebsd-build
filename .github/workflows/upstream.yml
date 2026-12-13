@@ -1,0 +1,41 @@
+name: Upstream compatibility
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: workerd tag (blank for latest stable)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Resolve upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version }}
+        run: |
+          if [[ -z "$TAG" ]]; then
+            TAG=$(gh release view -R cloudflare/workerd --json tagName --jq .tagName)
+          fi
+          [[ "$TAG" =~ ^v?[0-9]+\.[0-9]{8}\.[0-9]+$ ]] || { echo "Invalid workerd tag $TAG"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Checking [v${TAG#v}](https://github.com/cloudflare/workerd/releases/tag/v${TAG#v}) against \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check patches, Rust lockfile and FreeBSD target
+        env:
+          VERSION: ${{ steps.upstream.outputs.version }}
+          BAZEL_ARGS: --jobs=4 --curses=no
+        run: tools/cross/build.sh --check "$VERSION"

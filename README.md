@@ -11,21 +11,22 @@ It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platfo
 
 ## Status
 
-- Current target: workerd **v1.20261207.1**. Patch `0004` (the cross toolchain) was rebased onto it. Earlier runs for that tag failed at link time with undefined libc++ symbols (`std::__1::__hash_memory`): C++ was compiled against LLVM 23's libc++ headers but linked against the older libc++ in the FreeBSD 15.1 sysroot. Patch `0004` now compiles against the sysroot's libc++ headers, and the release workflow run for `v1.20261207.1` on that commit succeeded and attached the archive to the release.
-- The workflow's `workflow_dispatch` default and the `build.sh` default still name `1.20261202.1`; the release tag always selects the version that is built.
+- The patch series targets **v1.20261211.1** and also applies to **v1.20261210.1**. Check [release assets](https://github.com/lemnicloud/workerd-freebsd-build/releases) for available binaries.
+- [Upstream compatibility](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/upstream.yml) checks the latest stable workerd daily. It applies the patches, repins the Rust lockfile and runs Bazel analysis. Compilation, linking and runtime behavior still need a full build and a FreeBSD smoke test.
 - The Linux cross build is the release path: V8 compiles twice, and a hosted 4 vCPU runner may need more than one run. Check the [workflow runs](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/release.yml) for the tag you need.
 - The native FreeBSD path is secondary and has less coverage; its full build has never been run.
-- A workerd version bump is a patch rebase, not just a version change. Test `/api/all` in [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) against the new binary before releasing it.
+- An upstream change to V8, Rust or workerd itself can require a patch rebase. Test `/api/all` in [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) against the new binary before releasing it.
 
 ## Layout
 
 ```text
 patches/000N-*.patch          FreeBSD patch series for the upstream tag (git format-patch)
+patches/legacy/*.patch        socket patch for tags before the project.rs move
 patches/native/*.patch        extra patches for the native FreeBSD build only
 tools/cross/build.sh          fetch tag, apply patches, cross-build, package the artifact
 docs/BUILD-CROSS.md           how the cross build works, resources, checking the binary
 docs/BUILD-FREEBSD.md         native build on a FreeBSD host (secondary, arm64 trials)
-.github/workflows/release.yml build + upload on `release: published` (also `workflow_dispatch`)
+.github/workflows/release.yml build and optionally publish release assets
 ```
 
 ## Artifact
@@ -44,10 +45,10 @@ The tarball's top-level directory is `workerd-v<VERSION>-freebsd-amd64/` and con
 On Linux x86_64 (16 GB RAM, about 40 GB free disk):
 
 ```sh
-tools/cross/build.sh 1.20261207.1
+tools/cross/build.sh 1.20261211.1
 ```
 
-It writes `artifacts/workerd-v1.20261207.1-freebsd-amd64.tar.zst` and `.tar.zst.sha256`, and fails unless the binary is a FreeBSD x86-64 ELF.
+It writes `artifacts/workerd-v1.20261211.1-freebsd-amd64.tar.zst` and `.tar.zst.sha256`, and fails unless the binary is a FreeBSD x86-64 ELF.
 
 Requirements: `git`, `curl`, `file`, `zstd`, `sha256sum`, `tar`, and network access to fetch the upstream tag, the FreeBSD 15.1 `base.txz` sysroot, LLVM and Rust. Bazelisk is downloaded if it is not on `PATH`. The script refuses to run on anything other than Linux x86_64.
 
@@ -55,9 +56,13 @@ V8 compiles twice — once for the Linux build tools and once for the FreeBSD bi
 
 ## Release
 
-Create a GitHub release whose tag is `v<VERSION>` (for example `v1.20261207.1`) and publish it. The workflow cross-compiles on `ubuntu-24.04` and uploads the tarball and checksum.
+Run the Release workflow from the default branch. By default it only saves the build as a workflow artifact. For a new version, select **publish** to create the release with the archive and checksum after a successful build. A failed build leaves the previous release in place. Publishing a release manually still triggers a build and uploads assets to that release.
 
-To try a build without a release, run the workflow by hand (`workflow_dispatch`) with a version; the artifact is kept on the run. A hosted 4 vCPU runner may need more than one attempt: the workflow saves the Bazel disk cache even when the build step times out, and a re-run continues from it. The Actions cache is limited to 10 GB per repository, so the saved cache is trimmed to 9 GB (least recently used first) and each re-run keeps part of the previous progress. For routine releases a larger or self-hosted Linux runner is safer.
+```sh
+gh workflow run release.yml -f version=1.20261211.1 -f publish=true
+```
+
+A hosted 4 vCPU runner may need more than one attempt: the workflow saves the Bazel disk cache even when the build step times out, and a re-run continues from it. The Actions cache is limited to 10 GB per repository, so the saved cache is trimmed to 9 GB (least recently used first) and each re-run keeps part of the previous progress. For routine releases a larger or self-hosted Linux runner is safer.
 
 ## Patches
 
@@ -70,7 +75,7 @@ To try a build without a release, run the workflow by hand (`workflow_dispatch`)
 | `0005` | `workerd serve` on a wrangler config: the socket takes the request's scheme from `X-Forwarded-Proto`, so `request.url` is `https://` behind a TLS-terminating proxy, as on Cloudflare |
 | `native/0001` | `.bazelrc`: drop a flag unknown to Bazel 9.2 (the FreeBSD `bazel9` package), `--lockfile_mode=update` for `--config=freebsd`, local Rust tarballs (`/root/rust-dist`) before static.rust-lang.org. Native build only: the cross build uses upstream's Bazel 9.3.3 |
 
-The series is maintained against workerd **v1.20261207.1** (see Status). A different tag will probably need the patches rebased: the V8, `rules_*` and Rust patches are tied to the pinned dependency versions in that tag.
+To check a new tag on any host, run `tools/apply-patches.sh /path/to/clean/workerd`. It modifies that checkout and selects the legacy socket patch when `project.rs` is absent. On Linux x86_64, `tools/cross/build.sh --check VERSION` also checks the dependency patches and Bazel target. See [the cross-build guide](docs/BUILD-CROSS.md).
 
 ## Native FreeBSD build
 

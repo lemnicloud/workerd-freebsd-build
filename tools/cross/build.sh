@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cross-compile workerd for FreeBSD 15.1 amd64 on Linux x86_64 and package the release artifact.
 #
-#   tools/cross/build.sh [VERSION]          (default: 1.20261202.1)
+#   tools/cross/build.sh [--check] [VERSION]  (default: 1.20261211.1)
+#   --check runs through Bazel analysis without compiling or packaging.
 #
 # Steps: fetch the upstream tag, apply patches/*.patch, repin the crate lockfile, run
 # `bazelisk build --config=freebsd-cross -c opt //src/workerd/server:workerd`, check the binary is a
@@ -18,8 +19,17 @@
 # Needs: git, curl, file, zstd, sha256sum, tar. Bazelisk is downloaded if it is not on PATH.
 set -euo pipefail
 
-VERSION="${1:-${VERSION:-1.20261202.1}}"
+check=false
+if [[ ${1:-} == --check ]]; then
+  check=true
+  shift
+fi
+VERSION="${1:-${VERSION:-1.20261211.1}}"
 VERSION="${VERSION#v}"
+if [[ $# -gt 1 || ! $VERSION =~ ^[0-9]+\.[0-9]{8}\.[0-9]+$ ]]; then
+  echo "expected a workerd release version such as 1.20261211.1" >&2
+  exit 2
+fi
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK_DIR="${WORK_DIR:-${ROOT}/work}"
 OUT_DIR="${OUT_DIR:-${ROOT}/artifacts}"
@@ -60,11 +70,7 @@ else
   git -c advice.detachedHead=false clone -q --depth 1 --branch "v${VERSION}" https://github.com/cloudflare/workerd.git "${SRC}"
 fi
 
-log "applying patches"
-for patch in "${ROOT}"/patches/*.patch; do
-  log "  $(basename "${patch}")"
-  git -C "${SRC}" apply --whitespace=nowarn "${patch}"
-done
+"$ROOT/tools/apply-patches.sh" "$SRC"
 
 # workerd needs neither Android nor a system JDK. rules_android (a transitive dependency) sets up the
 # SDK named by ANDROID_HOME, and fails when the directory is there but empty, as on hosted runners after
@@ -92,9 +98,19 @@ if ! git diff --quiet -- deps/rust/Cargo.lock; then
   git diff --stat -- deps/rust/Cargo.lock >&2
   exit 1
 fi
-git diff --quiet -- deps/rust/cargo-bazel-lock.json \
-  && log "  lockfile unchanged" \
-  || log "  lockfile updated ($(git diff --shortstat -- deps/rust/cargo-bazel-lock.json))"
+if git diff --quiet -- deps/rust/cargo-bazel-lock.json; then
+  log "  lockfile unchanged"
+else
+  log "  lockfile updated ($(git diff --shortstat -- deps/rust/cargo-bazel-lock.json))"
+fi
+
+if [[ $check == true ]]; then
+  log "checking FreeBSD target and dependency patches"
+  # shellcheck disable=SC2086
+  "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} build --config=freebsd-cross -c opt \
+    ${BAZEL_ARGS:-} --nobuild //src/workerd/server:workerd
+  exit 0
+fi
 
 log "building (this takes hours on a small machine)"
 # shellcheck disable=SC2086
