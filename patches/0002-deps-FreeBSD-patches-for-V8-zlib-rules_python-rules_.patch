@@ -1,8 +1,8 @@
-From fed8a9470b694100bb4e41546f52ad14e8ffe4ce Mon Sep 17 00:00:00 2001
+From 3a8d473a03aae363b38003959c7126ef617d5a21 Mon Sep 17 00:00:00 2001
 From: Syahrial Agni <syahrial@lemniskett.moe>
 Date: Fri, 4 Dec 2026 20:47:09 +0700
-Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
- rules_rust
+Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python,
+ rules_js, rules_rust
 
 * v8: FreeBSD platform support (zzzz- prefix so it sorts after upstream's V8 patches)
 * zlib: aarch64 FreeBSD CPU feature detection (elf_aux_info)
@@ -19,19 +19,17 @@ Subject: [PATCH] deps: FreeBSD patches for V8, zlib, rules_python, rules_js,
  ...01-Add-FreeBSD-system-tool-fallbacks.patch | 120 ++++++++++++++++++
  ...stem-Python-on-unsupported-platforms.patch |  67 ++++++++++
  ...05-Add-FreeBSD-host-triple-detection.patch |  34 +++++
- ...eBSD-platform-support-in-Bazel-build.patch |  66 ++++++++++
- ...tThreadStackReservedLimit-on-FreeBSD.patch |  28 ++++
+ ...eBSD-platform-support-in-Bazel-build.patch |  79 ++++++++++++
  ...reeBSD-aarch64-CPU-feature-detection.patch |  44 +++++++
- 11 files changed, 377 insertions(+), 3 deletions(-)
+ 10 files changed, 362 insertions(+), 3 deletions(-)
  create mode 100644 patches/aspect_rules_js/0001-Add-FreeBSD-system-tool-fallbacks.patch
  create mode 100644 patches/rules_python/0001-Fallback-to-system-Python-on-unsupported-platforms.patch
  create mode 100644 patches/rules_rust/0005-Add-FreeBSD-host-triple-detection.patch
  create mode 100644 patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
- create mode 100644 patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
  create mode 100644 patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
 
 diff --git a/build/deps/build_deps.jsonc b/build/deps/build_deps.jsonc
-index b95a013..95c83db 100644
+index aabd4f9..fe212b2 100644
 --- a/build/deps/build_deps.jsonc
 +++ b/build/deps/build_deps.jsonc
 @@ -84,7 +84,8 @@
@@ -45,10 +43,10 @@ index b95a013..95c83db 100644
      },
      {
 diff --git a/build/deps/deps.jsonc b/build/deps/deps.jsonc
-index 48d904c..f70d004 100644
+index f183383..c6202bd 100644
 --- a/build/deps/deps.jsonc
 +++ b/build/deps/deps.jsonc
-@@ -139,7 +139,8 @@
+@@ -147,7 +147,8 @@
        "branch": "main",
        "build_file": "//:build/BUILD.zlib",
        "patches": [
@@ -59,7 +57,7 @@ index 48d904c..f70d004 100644
      }
    ]
 diff --git a/build/deps/gen/build_deps.MODULE.bazel b/build/deps/gen/build_deps.MODULE.bazel
-index 10baa52..dbe5e76 100644
+index d45c414..f8e8f96 100644
 --- a/build/deps/gen/build_deps.MODULE.bazel
 +++ b/build/deps/gen/build_deps.MODULE.bazel
 @@ -120,6 +120,7 @@ single_version_override(
@@ -71,10 +69,10 @@ index 10baa52..dbe5e76 100644
  )
  
 diff --git a/build/deps/gen/deps.MODULE.bazel b/build/deps/gen/deps.MODULE.bazel
-index 9b28b55..f56f32f 100644
+index 5f51a77..2de870b 100644
 --- a/build/deps/gen/deps.MODULE.bazel
 +++ b/build/deps/gen/deps.MODULE.bazel
-@@ -153,6 +153,7 @@ git_override(
+@@ -170,6 +170,7 @@ git_override(
      patch_strip = 1,
      patches = [
          "//:patches/zlib/0001-Add-dummy-MODULE.bazel.patch",
@@ -83,10 +81,10 @@ index 9b28b55..f56f32f 100644
      remote = "https://chromium.googlesource.com/chromium/src/third_party/zlib.git",
  )
 diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
-index a780ac8..c54fcdb 100644
+index bca8a7e..3ad783d 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
-@@ -10,6 +10,15 @@ RUST_TARGET_TRIPLES = [
+@@ -43,6 +43,15 @@ RUST_TARGET_TRIPLES = [
      "x86_64-pc-windows-msvc",
  ]
  
@@ -102,7 +100,7 @@ index a780ac8..c54fcdb 100644
  rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
  rust.toolchain(
      allocator_library = "@rules_rust//ffi/rs:empty",
-@@ -23,6 +32,8 @@ rust.toolchain(
+@@ -56,6 +65,8 @@ rust.toolchain(
          "x86_64-apple-darwin": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
          "x86_64-pc-windows-msvc": ["-Ctarget-feature=+sse4.2,+pclmulqdq,+popcnt"],
          "aarch64-unknown-linux-gnu": ["-Ctarget-feature=+crc"],
@@ -111,7 +109,7 @@ index a780ac8..c54fcdb 100644
          # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
      },
      extra_target_triples = RUST_TARGET_TRIPLES,
-@@ -140,7 +151,7 @@ crate.from_cargo(
+@@ -174,7 +185,7 @@ crate.from_cargo(
      # `bazel fetch --repo_env=CARGO_BAZEL_REPIN=1 --repo=@crates_vendor`.
      lockfile = "//deps/rust:cargo-bazel-lock.json",
      manifests = ["//deps/rust:Cargo.toml"],
@@ -361,13 +359,42 @@ index 0000000..47613b8
 +     "powerpc64le-unknown-linux-gnu": "rust_linux_powerpc64le",
 diff --git a/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
 new file mode 100644
-index 0000000..22f108a
+index 0000000..8f21502
 --- /dev/null
 +++ b/patches/v8/zzzz-0038-Add-FreeBSD-platform-support-in-Bazel-build.patch
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,79 @@
++diff --git a/BUILD.bazel b/BUILD.bazel
++index fa5b26b4..1d448366 100644
++--- a/BUILD.bazel
+++++ b/BUILD.bazel
++@@ -776,6 +776,11 @@ v8_config(
++                 "V8_HAVE_TARGET_OS",
++                 "V8_TARGET_OS_WIN",
++             ],
+++            # V8 has no FreeBSD target OS define; FreeBSD uses the Linux one.
+++            "@v8//bazel/config:is_freebsd": [
+++                "V8_HAVE_TARGET_OS",
+++                "V8_TARGET_OS_LINUX",
+++            ],
++         },
++         no_match_error = "Please specify a target os supported by v8",
++     ) + select({
++@@ -1189,6 +1194,10 @@ filegroup(
++             "src/base/platform/platform-win32.h",
++             "src/base/win32-headers.h",
++         ],
+++        "@v8//bazel/config:is_freebsd": [
+++            "src/base/debug/stack_trace_posix.cc",
+++            "src/base/platform/platform-freebsd.cc",
+++        ],
++     }) + select({
++         "@v8//bazel/config:v8_target_x64": [
++             "src/base/cpu/cpu-x86.cc",
++diff --git a/bazel/config/BUILD.bazel b/bazel/config/BUILD.bazel
++index 73ebaddb..09708c66 100644
 +--- a/bazel/config/BUILD.bazel
 ++++ b/bazel/config/BUILD.bazel
-+@@ -163,6 +163,11 @@
++@@ -165,6 +165,11 @@ config_setting(
 +     constraint_values = ["@platforms//os:windows"],
 + )
 + 
@@ -376,10 +403,10 @@ index 0000000..22f108a
 ++    constraint_values = ["@platforms//os:freebsd"],
 ++)
 ++
-+ selects.config_setting_group(
-+     name = "is_64bit",
-+     match_any = [
-+@@ -189,6 +194,7 @@
++ string_flag(
++     name = "v8_target_os",
++     build_setting_default = "none",
++@@ -238,6 +243,7 @@ selects.config_setting_group(
 +         ":is_linux",
 +         ":is_android",
 +         ":is_macos",
@@ -387,18 +414,27 @@ index 0000000..22f108a
 +     ],
 + )
 + 
-+@@ -198,6 +204,7 @@
++@@ -247,6 +253,7 @@ selects.config_setting_group(
 +         ":is_windows",
 +         ":is_linux",
 +         ":is_macos",
 ++        ":is_freebsd",
-+     ]
++     ],
 + )
 + 
-+
++@@ -256,6 +263,7 @@ selects.config_setting_group(
++         ":v8_target_windows",
++         ":v8_target_linux",
++         ":v8_target_macos",
+++        ":is_freebsd",
++     ],
++ )
++ 
++diff --git a/bazel/defs.bzl b/bazel/defs.bzl
++index ee7158cf..b3c560a7 100644
 +--- a/bazel/defs.bzl
 ++++ b/bazel/defs.bzl
-+@@ -211,6 +211,7 @@
++@@ -239,6 +239,7 @@ def _default_args():
 +                 "Shell32.lib",
 +             ],
 +             "@v8//bazel/config:is_macos": ["-pthread"],
@@ -406,65 +442,6 @@ index 0000000..22f108a
 +             "//conditions:default": ["-Wl,--no-as-needed -ldl -pthread"],
 +         }) + select({
 +             ":should_add_rdynamic": ["-rdynamic"],
-+
-+--- a/BUILD.bazel
-++++ b/BUILD.bazel
-+@@ -611,6 +611,10 @@
-+             "_UNICODE",
-+             "_CRT_RAND_S",
-+             "_WIN32_WINNT=0x0A00",
-++        ],
-++        "@v8//bazel/config:is_freebsd": [
-++            "V8_HAVE_TARGET_OS",
-++            "V8_TARGET_OS_LINUX",
-+         ],
-+     }) + select({
-+         ":is_v8_enable_pointer_compression": [
-+@@ -1010,6 +1014,10 @@
-+             "src/base/platform/platform-win32.cc",
-+             "src/base/platform/platform-win32.h",
-+             "src/base/win32-headers.h",
-++        ],
-++        "@v8//bazel/config:is_freebsd": [
-++            "src/base/debug/stack_trace_posix.cc",
-++            "src/base/platform/platform-freebsd.cc",
-+         ],
-+     }) + select({
-+         "@v8//bazel/config:v8_target_x64": [
-diff --git a/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch b/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
-new file mode 100644
-index 0000000..9e086d5
---- /dev/null
-+++ b/patches/v8/zzzz-0040-Add-Stack-ObtainCurrentThreadStackReservedLimit-on-FreeBSD.patch
-@@ -0,0 +1,28 @@
-+diff --git a/src/base/platform/platform-freebsd.cc b/src/base/platform/platform-freebsd.cc
-+--- a/src/base/platform/platform-freebsd.cc
-++++ b/src/base/platform/platform-freebsd.cc
-+@@ -121,5 +121,24 @@
-+   return nullptr;
-+ }
-+ 
-++// static
-++Stack::StackSlot Stack::ObtainCurrentThreadStackReservedLimit() {
-++  // The lowest address of the thread's stack (the main thread's too, sized by RLIMIT_STACK).
-++  // platform-posix.cc leaves this out for FreeBSD, like ObtainCurrentThreadStackStart above.
-++  pthread_attr_t attr;
-++  pthread_attr_init(&attr);
-++  int error = pthread_attr_get_np(pthread_self(), &attr);
-++  if (!error) {
-++    void* base;
-++    size_t size;
-++    error = pthread_attr_getstack(&attr, &base, &size);
-++    CHECK(!error);
-++    pthread_attr_destroy(&attr);
-++    return base;
-++  }
-++  pthread_attr_destroy(&attr);
-++  return nullptr;
-++}
-++
-+ }  // namespace base
-+ }  // namespace v8
 diff --git a/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch b/patches/zlib/0002-Add-FreeBSD-aarch64-CPU-feature-detection.patch
 new file mode 100644
 index 0000000..49a0682

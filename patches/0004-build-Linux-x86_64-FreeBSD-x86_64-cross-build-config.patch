@@ -1,4 +1,4 @@
-From 3bc8c31cfa1acc9e7f1318b1fa1107b9e3f0d02a Mon Sep 17 00:00:00 2001
+From b43b1ca92529b8ce76fbdd12182974d9dd22e3ba Mon Sep 17 00:00:00 2001
 From: Syahrial Agni <syahrial@lemniskett.moe>
 Date: Fri, 4 Dec 2026 20:47:09 +0700
 Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
@@ -30,8 +30,8 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  build/toolchains/freebsd_cross/strip.sh       |   2 +
  build/toolchains/freebsd_cross/sysroot.bzl    |  47 ++++++
  build/wd_js_bundle.bzl                        |  11 +-
- ...ator-tools-in-the-exec-configuration.patch |  11 ++
- 15 files changed, 278 insertions(+), 3 deletions(-)
+ ...ator-tools-in-the-exec-configuration.patch |  13 ++
+ 15 files changed, 280 insertions(+), 3 deletions(-)
  create mode 100644 build/freebsd-cross.bazelrc
  create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
  create mode 100755 build/toolchains/freebsd_cross/ar.sh
@@ -432,13 +432,15 @@ index 0c37a91..62012bb 100644
          config_common.toolchain_type(
 diff --git a/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch b/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
 new file mode 100644
-index 0000000..3371fa1
+index 0000000..dc8adce
 --- /dev/null
 +++ b/patches/v8/zzzz-0039-Cross-build-V8-generator-tools-in-the-exec-configuration.patch
-@@ -0,0 +1,11 @@
-+--- a/bazel/defs.bzl	2026-12-04 12:03:41.346782784 +0700
-++++ b/bazel/defs.bzl	2026-12-04 12:03:41.354786785 +0700
-+@@ -371,7 +371,7 @@
+@@ -0,0 +1,13 @@
++diff --git a/bazel/defs.bzl b/bazel/defs.bzl
++index b3c560a7..c79dd8b1 100644
++--- a/bazel/defs.bzl
+++++ b/bazel/defs.bzl
++@@ -384,7 +384,7 @@ def get_cfg():
 +     # are resolved before select() can be resolved based on the command line. This could
 +     # alternatively be done by defining build targets and the rules used to declare them twice
 +     # (once for exec and for target).
@@ -446,7 +448,7 @@ index 0000000..3371fa1
 ++    return "exec"
 + 
 + def _mksnapshot_transition_impl(settings, attr):
-+     if settings["@v8//bazel/config:v8_target_cpu"] != "none":
++     target_cpu = settings["@v8//bazel/config:v8_target_cpu"]
 -- 
 2.54.0 (Apple Git-157)
 
