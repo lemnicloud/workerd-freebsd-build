@@ -1,41 +1,62 @@
-name: Upstream compatibility
+name: Upstream releases
 
 on:
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
-    inputs:
-      version:
-        description: workerd tag (blank for latest stable)
-        required: false
 
 permissions:
   contents: read
 
 jobs:
-  analyze:
+  detect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - name: Resolve upstream release
-        id: upstream
+      - id: detect
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.version }}
         run: |
-          if [[ -z "$TAG" ]]; then
-            TAG=$(gh release view -R cloudflare/workerd --json tagName --jq .tagName)
+          set -euo pipefail
+          tag=$(gh api repos/cloudflare/workerd/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]{8}\.[0-9]+$ ]] || { echo "::error::Unexpected upstream tag $tag"; exit 1; }
+          echo "Upstream cloudflare/workerd at $tag" >> "$GITHUB_STEP_SUMMARY"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp > releases.json
+          archive="workerd-v${tag#v}-freebsd-amd64.tar.zst"
+          if jq -e --arg t "$tag" 'any(.[][]; .tag_name == $t)' releases.json >/dev/null; then
+            jq -e --arg t "$tag" --arg a "$archive" '
+              any(.[][]; .tag_name == $t and (.draft or .prerelease | not) and
+                ([.assets[] | select(.state == "uploaded") | .name] | (index($a) != null and index($a + ".sha256") != null)))' releases.json >/dev/null ||
+              { echo "::error::Existing $tag release is incomplete or unpublished"; exit 1; }
+            echo "Already published $tag" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          [[ "$TAG" =~ ^v?[0-9]+\.[0-9]{8}\.[0-9]+$ ]] || { echo "Invalid workerd tag $TAG"; exit 1; }
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "Checking [v${TAG#v}](https://github.com/cloudflare/workerd/releases/tag/v${TAG#v}) against \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          latest=$(jq -r '.[][] | select(.draft or .prerelease | not) | .tag_name' releases.json |
+            awk '/^v[0-9]+\.[0-9]{8}\.[0-9]+$/' | sort -V | tail -1)
+          if [[ -n "$latest" && $(printf '%s\n' "$latest" "$tag" | sort -V | tail -1) != "$tag" ]]; then
+            echo "Skipping older upstream $tag" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@v5
+        if: steps.detect.outputs.version
+        with:
+          persist-credentials: false
       - name: Check patches, Rust lockfile and FreeBSD target
+        if: steps.detect.outputs.version
         env:
-          VERSION: ${{ steps.upstream.outputs.version }}
+          VERSION: ${{ steps.detect.outputs.version }}
           BAZEL_ARGS: --jobs=4 --curses=no
         run: tools/cross/build.sh --check "$VERSION"
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.version != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.detect.outputs.version }}
+      publish: true

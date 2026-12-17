@@ -15,7 +15,7 @@ It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platfo
 - [Upstream compatibility](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/upstream.yml) checks the latest stable workerd daily. It applies the patches, repins the Rust lockfile and runs Bazel analysis. Compilation, linking and runtime behavior still need a full build and a FreeBSD smoke test.
 - The Linux cross build is the release path: V8 compiles twice, and a hosted 4 vCPU runner may need more than one run. Check the [workflow runs](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/release.yml) for the tag you need.
 - The native FreeBSD path is secondary and has less coverage; its full build has never been run.
-- An upstream change to V8, Rust or workerd itself can require a patch rebase. Test `/api/all` in [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) against the new binary before releasing it.
+- An upstream change to V8, Rust or workerd itself can require a patch rebase. For broader binding coverage, test `/api/all` in [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) against the new binary.
 
 ## Layout
 
@@ -56,7 +56,9 @@ V8 compiles twice — once for the Linux build tools and once for the FreeBSD bi
 
 ## Release
 
-Run the Release workflow from the default branch. By default it only saves the build as a workflow artifact. For a new version, select **publish** to create the release with the archive and checksum after a successful build. A failed build leaves the previous release in place. Publishing a release manually still triggers a build and uploads assets to that release.
+[Upstream releases](.github/workflows/upstream.yml) checks the latest stable upstream release daily. It automatically builds and publishes a newer version after patch analysis and a FreeBSD HTTP smoke test pass. Failed builds retry on the next check. Existing releases with missing assets require repair. Run **Upstream releases** manually to check now, or run **Release** with a bare version to build an artifact. Select **publish** on the default branch to create a release.
+
+Publishing a release manually still triggers a build and uploads assets to that release.
 
 ```sh
 gh workflow run release.yml -f version=1.20261211.1 -f publish=true
