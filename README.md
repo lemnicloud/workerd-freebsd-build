@@ -92,7 +92,9 @@ It is secondary to the cross build and uses the FreeBSD `bazel9` package. See th
 
 ## Contributing
 
-Issues and pull requests are welcome. Patches are plain `git format-patch` output against the upstream tag; say which tag you tested against, and keep a patch to one concern. Rebases onto a new workerd tag are the most useful contribution. Cross builds take hours, so describe how you verified a change.
+This project does not accept external contributions at this time. Bug reports
+with a clear reproduction are welcome as issues; security reports should go
+through [SECURITY.md](SECURITY.md). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 
