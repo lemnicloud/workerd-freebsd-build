@@ -11,8 +11,8 @@ It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platfo
 
 ## Status
 
-- The patch series targets **v1.20261211.1** and also applies to **v1.20261210.1**. Check [release assets](https://github.com/lemnicloud/workerd-freebsd-build/releases) for available binaries.
-- [Upstream compatibility](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/upstream.yml) checks the latest stable workerd daily. It applies the patches, repins the Rust lockfile and runs Bazel analysis. Compilation, linking and runtime behavior still need a full build and a FreeBSD smoke test.
+- The patch series targets **v1.20261219.1**; older tags are not supported. Check [release assets](https://github.com/lemnicloud/workerd-freebsd-build/releases) for available binaries.
+- [Upstream compatibility](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/upstream.yml) checks the latest stable workerd daily. It applies the patches, repins the Rust lockfile, runs Bazel analysis and builds the `boring` crate. Compilation, linking and runtime behavior still need a full build and a FreeBSD smoke test.
 - The Linux cross build is the release path: V8 compiles twice, and a hosted 4 vCPU runner may need more than one run. Check the [workflow runs](https://github.com/lemnicloud/workerd-freebsd-build/actions/workflows/release.yml) for the tag you need.
 - The native FreeBSD path is secondary and has less coverage; its full build has never been run.
 - An upstream change to V8, Rust or workerd itself can require a patch rebase. For broader binding coverage, test `/api/all` in [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) against the new binary.
@@ -21,7 +21,6 @@ It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platfo
 
 ```text
 patches/000N-*.patch          FreeBSD patch series for the upstream tag (git format-patch)
-patches/legacy/*.patch        socket patch for tags before the project.rs move
 patches/native/*.patch        extra patches for the native FreeBSD build only
 tools/cross/build.sh          fetch tag, apply patches, cross-build, package the artifact
 docs/BUILD-CROSS.md           how the cross build works, resources, checking the binary
@@ -45,10 +44,10 @@ The tarball's top-level directory is `workerd-v<VERSION>-freebsd-amd64/` and con
 On Linux x86_64 (16 GB RAM, about 40 GB free disk):
 
 ```sh
-tools/cross/build.sh 1.20261211.1
+tools/cross/build.sh 1.20261219.1
 ```
 
-It writes `artifacts/workerd-v1.20261211.1-freebsd-amd64.tar.zst` and `.tar.zst.sha256`, and fails unless the binary is a FreeBSD x86-64 ELF.
+It writes `artifacts/workerd-v1.20261219.1-freebsd-amd64.tar.zst` and `.tar.zst.sha256`, and fails unless the binary is a FreeBSD x86-64 ELF.
 
 Requirements: `git`, `curl`, `file`, `zstd`, `sha256sum`, `tar`, and network access to fetch the upstream tag, the FreeBSD 15.1 `base.txz` sysroot, LLVM and Rust. Bazelisk is downloaded if it is not on `PATH`. The script refuses to run on anything other than Linux x86_64.
 
@@ -61,7 +60,7 @@ V8 compiles twice — once for the Linux build tools and once for the FreeBSD bi
 Publishing a release manually still triggers a build and uploads assets to that release.
 
 ```sh
-gh workflow run release.yml -f version=1.20261211.1 -f publish=true
+gh workflow run release.yml -f version=1.20261219.1 -f publish=true
 ```
 
 A hosted 4 vCPU runner may need more than one attempt: the workflow saves the Bazel disk cache even when the build step times out, and a re-run continues from it. The Actions cache is limited to 10 GB per repository, so the saved cache is trimmed to 9 GB (least recently used first) and each re-run keeps part of the previous progress. For routine releases a larger or self-hosted Linux runner is safer.
@@ -73,11 +72,11 @@ A hosted 4 vCPU runner may need more than one attempt: the workflow saves the Ba
 | `0001` | `--config=freebsd`, `freebsd-x64`, `freebsd-arm64` (native); FreeBSD constraint in `BUILD.bazel`, zlib; system-tool toolchains (tar, coreutils, node, esbuild, python) for native builds |
 | `0002` | V8 FreeBSD platform patch, zlib aarch64 CPU detection, `rules_python`, `aspect_rules_js`, `rules_rust` patches, Rust FreeBSD triples |
 | `0003` | C++ source fixes: endianness, `process.h`, thread id, jsg stack-walker `mcontext`, sqlite metering |
-| `0004` | `--config=freebsd-cross`: Linux x86_64 to FreeBSD x86_64 toolchain over a SHA-256-pinned FreeBSD 15.1 `base.txz` sysroot, Rust `x86_64-unknown-freebsd` target (the crate lockfile is repinned by `tools/cross/build.sh`, not patched), V8 generator tools built for the exec (Linux) host, no embedded V8 compile caches (`--//build/config:gen_compile_cache=false`) |
+| `0004` | `--config=freebsd-cross`: Linux x86_64 to FreeBSD x86_64 toolchain over a SHA-256-pinned FreeBSD 15.1 `base.txz` sysroot, Rust `x86_64-unknown-freebsd` target (the crate lockfile is repinned by `tools/cross/build.sh`, not patched), libclang and sysroot for the `boring-sys` bindgen build script, V8 generator tools built for the exec (Linux) host, no embedded V8 compile caches (`--//build/config:gen_compile_cache=false`) |
 | `0005` | `workerd serve` on a wrangler config: the socket takes the request's scheme from `X-Forwarded-Proto`, so `request.url` is `https://` behind a TLS-terminating proxy, as on Cloudflare |
 | `native/0001` | `.bazelrc`: drop a flag unknown to Bazel 9.2 (the FreeBSD `bazel9` package), `--lockfile_mode=update` for `--config=freebsd`, local Rust tarballs (`/root/rust-dist`) before static.rust-lang.org. Native build only: the cross build uses upstream's Bazel 9.3.3 |
 
-To check a new tag on any host, run `tools/apply-patches.sh /path/to/clean/workerd`. It modifies that checkout and selects the legacy socket patch when `project.rs` is absent. On Linux x86_64, `tools/cross/build.sh --check VERSION` also checks the dependency patches and Bazel target. See [the cross-build guide](docs/BUILD-CROSS.md).
+To check a new tag on any host, run `tools/apply-patches.sh /path/to/clean/workerd`. It modifies that checkout. On Linux x86_64, `tools/cross/build.sh --check VERSION` also checks the dependency patches and Bazel target, and builds the `boring` crate. See [the cross-build guide](docs/BUILD-CROSS.md).
 
 ## Native FreeBSD build
 

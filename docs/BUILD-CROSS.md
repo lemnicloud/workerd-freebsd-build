@@ -4,8 +4,8 @@ Release builds run on Linux x86_64 and produce a FreeBSD 15.1 amd64 binary. No F
 container is involved in the build.
 
 ```sh
-tools/cross/build.sh 1.20261211.1
-# -> artifacts/workerd-v1.20261211.1-freebsd-amd64.tar.zst (+ .sha256)
+tools/cross/build.sh 1.20261219.1
+# -> artifacts/workerd-v1.20261219.1-freebsd-amd64.tar.zst (+ .sha256)
 ```
 
 ## How it works
@@ -32,6 +32,11 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
   triples after applying the patches (`bazel fetch --repo_env=CARGO_BAZEL_REPIN=1 --repo=@crates_vendor`).
   The lockfile is not carried in a patch, because it changes with every upstream crate update; the repin
   keeps upstream's `Cargo.lock` versions, and the script fails if it would change them.
+* **`boring-sys`** generates its BoringSSL bindings with bindgen in a build script on the Linux host.
+  Upstream gives it libclang and a sysroot for the Linux triples only, so `0004` adds the same for
+  `x86_64-unknown-freebsd` with the FreeBSD sysroot. Without it, bindgen reads the host's `/usr/include`.
+  The annotation names clang's header directory by LLVM major version (`lib/clang/23/include`): update it
+  when upstream moves to a new LLVM.
 * **V8 generator tools** (torque, mksnapshot, bytecode and regexp generators) normally build in the
   *target* configuration, so they would be FreeBSD binaries the Linux host can't run. The V8 patch
   `patches/v8/zzzz-0039-...` builds them in the exec configuration, and `freebsd-cross.bazelrc` mirrors
@@ -70,9 +75,10 @@ series (`0001`-`0003`; the native-only `patches/native/0001` is not applied):
 ## Checking a new upstream release
 
 The daily upstream workflow checks the latest stable tag. To check a specific tag manually, run
-`gh workflow run upstream.yml -f version=1.20261211.1`. To reproduce it on Linux x86_64, run
-`tools/cross/build.sh --check 1.20261211.1`. This runs the regular preparation and lockfile checks
-and asks Bazel to analyze the release target with `--nobuild`. It skips compilation and packaging.
+`gh workflow run upstream.yml -f version=1.20261219.1`. To reproduce it on Linux x86_64, run
+`tools/cross/build.sh --check 1.20261219.1`. This runs the regular preparation and lockfile checks
+and asks Bazel to analyze the release target with `--nobuild`, then builds the `boring` crate, whose
+bindgen build script depends on the FreeBSD sysroot. It skips the full build and packaging.
 A failure in `tools/apply-patches.sh` identifies a workerd patch. A failure fetching a Bazel
 repository can identify a nested patch, such as the V8 patches inside 0002 and 0004.
 
@@ -93,8 +99,8 @@ repository can identify a nested patch, such as the V8 patches inside 0002 and 0
 `build.sh` fails unless `file` reports `ELF 64-bit ... x86-64 ... FreeBSD`. On a FreeBSD 15 amd64 host:
 
 ```sh
-tar -xf workerd-v1.20261211.1-freebsd-amd64.tar.zst
-./workerd-v1.20261211.1-freebsd-amd64/workerd --version
+tar -xf workerd-v1.20261219.1-freebsd-amd64.tar.zst
+./workerd-v1.20261219.1-freebsd-amd64/workerd --version
 ```
 
 The binary links FreeBSD base's `libc++.so.1`, `libcxxrt.so.1`, `libthr`, `libm` and `libexecinfo`.

@@ -12,6 +12,8 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
 * rules_rust: x86_64-unknown-freebsd as an extra target triple. deps/rust/cargo-bazel-lock.json is not
   part of this patch: tools/cross/build.sh repins it for the FreeBSD triples after applying the patches,
   so a crate change upstream does not break the patch
+* boring-sys: give its bindgen build script the hermetic libclang and the FreeBSD sysroot, as upstream
+  does for the Linux triples; without them it reads the build host's /usr/include
 * V8: build generator tools (torque, mksnapshot, bytecode/regexp generators) in the exec config
   (zzzz-0039) and mirror upstream's target-only V8/ICU per-file copts for exec
 * build/freebsd-cross.bazelrc: --config=freebsd-cross
@@ -19,7 +21,7 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  .bazelrc                                      |   1 +
  build/config/BUILD.bazel                      |  10 ++
  build/deps/freebsd_toolchains.MODULE.bazel    |  13 ++
- build/deps/rust.MODULE.bazel                  |   2 +-
+ build/deps/rust.MODULE.bazel                  |  19 ++-
  build/freebsd-cross.bazelrc                   |  22 +++
  build/toolchains/freebsd_cross/BUILD.bazel    | 145 ++++++++++++++++++
  build/toolchains/freebsd_cross/ar.sh          |   2 +
@@ -31,7 +33,7 @@ Subject: [PATCH] build: Linux x86_64 -> FreeBSD x86_64 cross build
  build/toolchains/freebsd_cross/sysroot.bzl    |  47 ++++++
  build/wd_js_bundle.bzl                        |  11 +-
  ...ator-tools-in-the-exec-configuration.patch |  13 ++
- 15 files changed, 280 insertions(+), 3 deletions(-)
+ 15 files changed, 297 insertions(+), 3 deletions(-)
  create mode 100644 build/freebsd-cross.bazelrc
  create mode 100644 build/toolchains/freebsd_cross/BUILD.bazel
  create mode 100755 build/toolchains/freebsd_cross/ar.sh
@@ -98,14 +100,49 @@ index 0c914b2..5d87fd4 100644
 +    ],
 +)
 diff --git a/build/deps/rust.MODULE.bazel b/build/deps/rust.MODULE.bazel
-index 3ad783d..374cbae 100644
+index 8038220..f72584a 100644
 --- a/build/deps/rust.MODULE.bazel
 +++ b/build/deps/rust.MODULE.bazel
-@@ -71,3 +71,3 @@ rust.toolchain(
+@@ -69,7 +69,7 @@ rust.toolchain(
+         "aarch64-unknown-freebsd": ["-Ctarget-feature=+crc"],
+         # No options needed for aarch64-apple-darwin: CRC feature is enabled by default.
      },
 -    extra_target_triples = RUST_TARGET_TRIPLES,
 +    extra_target_triples = RUST_TARGET_TRIPLES + ["x86_64-unknown-freebsd"],
      rustfmt_version = RUST_NIGHTLY_VERSION,
+     sha256s = RUST_STABLE_SHA256S,
+     versions = [
+@@ -206,6 +206,7 @@ crate.annotation(
+ # Keep the include paths in sync with the LLVM version in llvm.MODULE.bazel.
+ inject_repo(
+     crate,
++    "freebsd_sysroot_x86_64",
+     "llvm_linux_aarch64_llvm",
+     "llvm_linux_x86_64_llvm",
+     "ssl",
+@@ -241,6 +242,22 @@ crate.annotation_select(
+     crate = "boring-sys",
+     triples = ["x86_64-unknown-linux-gnu"],
+ )
++
++# --config=freebsd-cross: libclang runs on the Linux host and reads the FreeBSD target's headers.
++crate.annotation_select(
++    build_script_data = [
++        "@freebsd_sysroot_x86_64//:sysroot",
++        "@llvm_linux_x86_64_llvm//:lib/clang/23/include",
++        "@llvm_linux_x86_64_llvm//:libclang",
++    ],
++    build_script_env = {
++        "BINDGEN_EXTRA_CLANG_ARGS": "-isystem $(execpath @llvm_linux_x86_64_llvm//:lib/clang/23/include)",
++        "BORING_BSSL_SYSROOT": "$(execpath @freebsd_sysroot_x86_64//:sysroot)",
++        "LIBCLANG_PATH": "$(execpath @llvm_linux_x86_64_llvm//:libclang)",
++    },
++    crate = "boring-sys",
++    triples = ["x86_64-unknown-freebsd"],
++)
+ crate.from_cargo(
+     # TODO(cleanup): This name is a bit misleading now that we don't vendor. We can clean it up as a
+     # followup.
 diff --git a/build/freebsd-cross.bazelrc b/build/freebsd-cross.bazelrc
 new file mode 100644
 index 0000000..f8e64af

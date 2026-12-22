@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cross-compile workerd for FreeBSD 15.1 amd64 on Linux x86_64 and package the release artifact.
 #
-#   tools/cross/build.sh [--check] [VERSION]  (default: 1.20261211.1)
-#   --check runs through Bazel analysis without compiling or packaging.
+#   tools/cross/build.sh [--check] [VERSION]  (default: 1.20261219.1)
+#   --check runs through Bazel analysis and builds the boring crate, without the full build or packaging.
 #
 # Steps: fetch the upstream tag, apply patches/*.patch, repin the crate lockfile, run
 # `bazelisk build --config=freebsd-cross -c opt //src/workerd/server:workerd`, check the binary is a
@@ -24,10 +24,10 @@ if [[ ${1:-} == --check ]]; then
   check=true
   shift
 fi
-VERSION="${1:-${VERSION:-1.20261211.1}}"
+VERSION="${1:-${VERSION:-1.20261219.1}}"
 VERSION="${VERSION#v}"
 if [[ $# -gt 1 || ! $VERSION =~ ^[0-9]+\.[0-9]{8}\.[0-9]+$ ]]; then
-  echo "expected a workerd release version such as 1.20261211.1" >&2
+  echo "expected a workerd release version such as 1.20261219.1" >&2
   exit 2
 fi
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -109,6 +109,12 @@ if [[ $check == true ]]; then
   # shellcheck disable=SC2086
   "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} build --config=freebsd-cross -c opt \
     ${BAZEL_ARGS:-} --nobuild //src/workerd/server:workerd
+  # Analysis doesn't run crate build scripts. boring-sys's runs bindgen against the FreeBSD sysroot, so
+  # build it here instead of finding out during the full build.
+  log "building the boring crate"
+  # shellcheck disable=SC2086
+  "${BAZELISK}" ${BAZEL_STARTUP_ARGS:-} build --config=freebsd-cross -c opt \
+    ${BAZEL_ARGS:-} @crates_vendor//boring
   exit 0
 fi
 
