@@ -7,7 +7,7 @@ Patches and tooling to build Cloudflare's [workerd](https://github.com/cloudflar
 
 workerd has no FreeBSD support upstream. This repository carries the port as a patch series against an upstream release tag and cross-compiles it on Linux: the release workflow runs on a plain `ubuntu-24.04` runner, with no FreeBSD VM or container.
 
-It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platform that runs services in FreeBSD jails, for its `workerd` runtime. The runtime definition lives in the [`runtimes`](https://github.com/lemnicloud/runtimes/tree/master/catalog/workerd) catalog, which downloads the release archive; [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) is a Worker for testing a build. See the [user documentation](https://angelbase.ai.id/docs/) for the platform. Anyone who needs a FreeBSD workerd can use the releases directly.
+It is used by [angelbase](https://angelbase.ai.id), a Heroku/fly.io-style platform that runs services in FreeBSD jails, for its [`workerd` runtime](https://angelbase.ai.id/docs/runtimes/workerd/), which downloads the release archive. [`workerd-example-service`](https://github.com/lemnicloud/workerd-example-service) is a Worker for testing a build. See the [user documentation](https://angelbase.ai.id/docs/) for the platform. Anyone who needs a FreeBSD workerd can use the releases directly.
 
 ## Status
 
@@ -38,7 +38,7 @@ workerd-v<VERSION>-freebsd-amd64.tar.zst
 workerd-v<VERSION>-freebsd-amd64.tar.zst.sha256
 ```
 
-The tarball's top-level directory is `workerd-v<VERSION>-freebsd-amd64/` and contains `workerd`, a FreeBSD 15.1 x86-64 ELF, plus upstream's `LICENSE` and, when the tag has one, `NOTICE`. The angelbase runtime's `setup/000.sh` downloads it, verifies the SHA-256, and installs the binary to `/usr/local/bin/workerd`.
+The tarball's top-level directory is `workerd-v<VERSION>-freebsd-amd64/` and contains `workerd`, a FreeBSD 15.1 x86-64 ELF, plus upstream's `LICENSE` and, when the tag has one, `NOTICE`. The angelbase runtime downloads it, verifies the SHA-256, and installs the binary to `/usr/local/bin/workerd`.
 
 ## Build
 
